@@ -1,7 +1,7 @@
 import { $Enums } from "@prisma/client";
 import { error } from "console";
 import { setErrorMap, z } from "zod";
-import { isStatusSunset } from "./Schedules";
+import { isSunset } from "./Package";
 import { TPackageBookingRule } from "@/lib/config/bookingConfig.types";
 
 export type TOnlineBookingFormValidator = z.infer<
@@ -90,7 +90,7 @@ export const onlineBookingFormValidator = z
     (data) => {
       let totalCount = data.numOfAdults + data.numOfChildren;
 
-      if (!data.scheduleId && isStatusSunset(data.packageCategory)) {
+      if (!data.scheduleId && isSunset(data.packageCategory)) {
         if (totalCount < 1) {
           return false;
         }
@@ -124,7 +124,7 @@ export const onlineBookingFormValidator = z
  *
  * A package whose rule resolves `minNewBookingCount` to null has no party-size
  * floor at all — that is how Sunset ships, and it replaces the hardcoded
- * `isStatusSunset` exemption this check used to carry.
+ * `isSunset` exemption this check used to carry.
  *
  * Both rules only bite when there is no existing schedule (`scheduleId`): joining
  * a sailing that is already running has never required the new-schedule minimum.

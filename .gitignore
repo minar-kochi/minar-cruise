@@ -52,3 +52,9 @@ logs
 # Intermediate dump written by prisma/seeder/backfillPackageConfig.ts. Holds a
 # snapshot of live amenity copy between the `dump` and `apply` steps.
 prisma/seeder/.amenities-dump.json
+
+# Reports written by prisma/sql/2026-08-decouple-slots/rehearse.sh.
+.rehearsal-tmp/
+
+# migrate.sh scratch: generated catch-up SQL and the drift report. Derivable.
+.migrate-tmp/

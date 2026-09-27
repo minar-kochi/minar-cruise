@@ -65,6 +65,31 @@ echo ">>> applying prisma/sql/2026-08-tz/004_contract.sql (CHECK constraints)"
 docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
   < "$(dirname "$0")/../prisma/sql/2026-08-tz/004_contract.sql" >/dev/null
 
+# Also invisible to `db push`. Without it the integration suite would run against
+# a database where two overlapping sailings are storable, so a test asserting
+# they are not would pass for the wrong reason.
+#
+# NOTE this installs the ORIGINAL constraint, which exempts BLOCKED rows and has
+# no cutoff. 2026-08-decouple-slots/006 below DROPs and re-ADDs it wider (so
+# closures are policed too) and grandfathered. Applying both in order is
+# deliberate: it exercises the same replacement production will do.
+echo ">>> applying prisma/sql/2026-08-schedule-overlap/001 (EXCLUDE constraint)"
+docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
+  < "$(dirname "$0")/../prisma/sql/2026-08-schedule-overlap/001_exclude_overlapping_sailings.sql" >/dev/null
+
+# The slot-decoupling contract: drops schedulePackage and the SCHEDULED_TIME
+# type, tightens Schedule_instants_present to "always", adds the closure/sailing
+# package CHECKs, and replaces the EXCLUDE constraint. `db push` creates none of
+# it, so without this the suite would run against a shape where a closure is
+# storable with no instants and a sailing inside one is storable at all.
+#
+# On a fresh minar_test the DROP COLUMN parts are already no-ops (db push built
+# the table from the current schema.prisma, which has no schedulePackage); the
+# CHECKs and the EXCLUDE are what actually land.
+echo ">>> applying prisma/sql/2026-08-decouple-slots/006_contract.sql"
+docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
+  < "$(dirname "$0")/../prisma/sql/2026-08-decouple-slots/006_contract.sql" >/dev/null
+
 # regclass renders these quoted ("Package"), hence relname rather than a cast.
 echo ">>> constraints in place:"
 psql_db -tAc "
@@ -78,9 +103,22 @@ count=$(psql_db -tAc "
   SELECT count(*) FROM pg_constraint con
   JOIN pg_class c ON c.oid = con.conrelid
   WHERE con.contype = 'c' AND c.relname IN ('Package', 'Schedule', 'BookingLink')")
-if [ "$count" -lt 6 ]; then
-  echo "expected 6 CHECK constraints, found ${count}" >&2
+# 6 from the tz contract, plus Schedule_closure_has_no_package and
+# Schedule_sailing_has_package from the slot-decoupling contract.
+if [ "$count" -lt 8 ]; then
+  echo "expected at least 8 CHECK constraints, found ${count}" >&2
   exit 1
 fi
+
+# Checked separately because an EXCLUDE constraint is contype 'x', not 'c'.
+excl=$(psql_db -tAc "
+  SELECT count(*) FROM pg_constraint con
+  JOIN pg_class c ON c.oid = con.conrelid
+  WHERE con.contype = 'x' AND c.relname = 'Schedule'")
+if [ "$excl" -lt 1 ]; then
+  echo "expected the Schedule overlap EXCLUDE constraint, found none" >&2
+  exit 1
+fi
+echo "    Schedule.Schedule_no_overlapping_sailings (EXCLUDE)"
 
 echo ">>> ${DB_NAME} ready"

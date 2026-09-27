@@ -31,9 +31,16 @@ import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 
 /**
- * Dates arrive as ISO strings — this tRPC instance has no superjson
- * transformer — but every consumer here goes through `new Date(...)`, which
- * accepts both, so the inferred server type is still the right contract.
+ * Dates arrive as real `Date` objects: superjson IS configured on both ends —
+ * `src/server/trpc.ts` sets it on `initTRPC.create`, and `TrpcProvider` sets it
+ * on the LINK, which is where tRPC v11 wants it.
+ *
+ * This comment used to claim the opposite ("no superjson transformer"). That was
+ * wrong and load-bearing in the wrong direction: `dayKeyOfDateColumn(...)` below
+ * takes a `Date` and reads its UTC fields, and it only works BECAUSE superjson
+ * revives the value. Anyone acting on the old comment would have "fixed" that
+ * call by wrapping it in `new Date(...)` — harmless — or by switching to a
+ * string-parsing path, which is how the previous generation of date bugs got in.
  */
 export type TBookingLinkPublic =
   inferRouterOutputs<AppRouter>["user"]["bookingLink"]["getByToken"];

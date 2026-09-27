@@ -1,14 +1,22 @@
-import { dayKeyOfDateColumn } from "@/lib/datetime";
+import {
+  dayKeyOfDateColumn,
+  dayKeyToDateColumn,
+  istDayKeyOf,
+  istInstant,
+  istToday,
+  type IstDayKey,
+} from "@/lib/datetime";
+import { partySize } from "@/lib/helpers/seatConsumption";
 import { db } from "@/db";
 import { TScheduleBooking } from "@/db/types/TBookingSchedule";
 import { isProd } from "@/lib/utils";
 import { TScheduleCreateSchema } from "@/lib/validators/ScheduleValidtor";
 import {
-  isStatusBreakfast,
-  isStatusDinner,
-  isStatusLunch,
-  isStatusSunset,
-} from "@/lib/validators/Schedules";
+  isBreakFast,
+  isDinner,
+  isLunch,
+  isSunset,
+} from "@/lib/validators/Package";
 import { $Enums, Schedule } from "@prisma/client";
 import { ErrorLogger } from "@/lib/helpers/PrismaErrorHandler";
 
@@ -25,8 +33,25 @@ export async function getScheduleWithBookingCount({
 }) {
   const data = await db.schedule.findMany({
     where: {
+      // "From today onwards", against the IST calendar — the canonical
+      // explanation for all five readers in this file.
+      //
+      // This was `gte: new Date(Date.now())`, comparing a `@db.Date` column to
+      // an instant. The interesting part is what that actually did: Prisma does
+      // not send an instant to a date column, it truncates the value to a bare
+      // DATE using its UTC fields. So the filter silently meant "day >= the UTC
+      // calendar date", not "day >= now" — which is why it looked fine. The UTC
+      // date and the IST date agree from 00:00Z to 18:30Z.
+      //
+      // They disagree for the remaining 5.5 hours. From 18:30Z to midnight UTC
+      // — 00:00 to 05:30 IST, when India is already on the next day — the UTC
+      // date is still yesterday, so every one of these lists kept offering a day
+      // that was over: sailings already sailed, shown as upcoming, with their
+      // seat counts. `dayKeyToDateColumn(istToday())` asks the question in the
+      // column's own terms, which is the only way to get an answer that does not
+      // depend on where the server happens to be.
       day: {
-        gte: new Date(Date.now()),
+        gte: dayKeyToDateColumn(istToday()),
       },
       scheduleStatus: {
         in: ["AVAILABLE", "EXCLUSIVE"],
@@ -37,7 +62,6 @@ export async function getScheduleWithBookingCount({
       day: true,
       startsAt: true,
       endsAt: true,
-      schedulePackage: true,
       scheduleStatus: true,
       Package: {
         select: {
@@ -61,29 +85,19 @@ export async function getScheduleWithBookingCount({
   return data;
 }
 
-interface ICheckScheduleStatusForTheSelectedDate {
-  date: string;
-  packageTime: $Enums.SCHEDULED_TIME;
-}
-export async function checkScheduleStatusForTheSelectedDate({
-  date,
-  packageTime,
-}: ICheckScheduleStatusForTheSelectedDate) {
-  const scheduleStatus = await db.schedule.findFirst({
-    where: {
-      day: new Date(date),
-      // schedulePackage: packageTime,
-      scheduleStatus: {
-        in: ["EXCLUSIVE", "BLOCKED"],
-      },
-    },
-    select: {
-      scheduleStatus: true,
-    },
-  });
-
-  return scheduleStatus;
-}
+/**
+ * Removed by 2026-08-decouple-slots, all four with zero callers:
+ *
+ *   checkScheduleStatusForTheSelectedDate  (day + slot -> status)
+ *   getSchedulePackages                    (WHERE slot IN (BREAKFAST,DINNER,LUNCH))
+ *   getSchedule                            (WHERE slot = 'BREAKFAST')
+ *   getScheduleByDayOrStatus               (day AND (packageId OR slot))
+ *
+ * Each existed only to ask "which schedule is the X one on this date", a
+ * question with no answer once a date can hold two sailings of the same
+ * package. `resolveSailingForBooking` is where that decision lives now, and it
+ * answers by time window or explicit id instead.
+ */
 
 export async function getScheduleCount({
   FromDate,
@@ -123,7 +137,6 @@ export async function getSchedulesByDateRange(FromDate: Date, ToDate: Date) {
         day: true,
         startsAt: true,
         endsAt: true,
-        schedulePackage: true,
         scheduleStatus: true,
         Package: {
           select: {
@@ -164,9 +177,11 @@ export async function getAvailableSchedules({
         lte: toDate,
       },
     },
-    _count: {
-      schedulePackage: true,
-    },
+    // No `_count`. It was `_count: { schedulePackage: true }` and the column is
+    // gone; an EMPTY `_count` is not "count nothing", it is a Prisma validation
+    // error at RUNTIME — the query throws, the block-multiple-schedules
+    // calendar never leaves `isLoading`, and every day cell spins for ever.
+    // The only field the caller reads is `day`, which `by` already returns.
   });
 }
 
@@ -174,6 +189,23 @@ export type TGetBlockedScheduleDays = Awaited<
   ReturnType<typeof getSchedulesByDateRangeWithBookingCount>
 >;
 
+/**
+ * Days the boat is closed for the WHOLE day.
+ *
+ * Feeds the "block multiple schedules" calendar, which says it displays only
+ * completely blocked days.
+ *
+ * Was a `groupBy` with `having: { day: { _count: { equals: 5 } } }` — five
+ * BLOCKED rows meaning all five slots shut, which was the only way to close a
+ * date under the slot model. A closure is now ONE row carrying a real window,
+ * so that count is never 5 and the calendar showed nothing at all.
+ *
+ * Coverage is summed rather than matched against a single 1440-minute row: the
+ * bulk tool writes exactly one full-day closure, but an admin can close
+ * 00:00–12:00 and 12:00–24:00 separately and mean the same thing. The exclusion
+ * constraint guarantees closures never overlap, so clipped durations can simply
+ * be added without merging.
+ */
 export async function getBlockedScheduleDays({
   fromDate,
   toDate,
@@ -181,27 +213,55 @@ export async function getBlockedScheduleDays({
   fromDate: Date;
   toDate: Date;
 }) {
-  const data = await db.schedule.groupBy({
-    by: ["day"],
+  // Widened by a day at each end: a closure that crosses midnight is stored
+  // against the day it STARTS, so the one covering `fromDate` may be filed
+  // under the day before.
+  const rows = await db.schedule.findMany({
     where: {
       scheduleStatus: "BLOCKED",
+      startsAt: { not: null },
+      endsAt: { not: null },
       day: {
-        gte: fromDate,
-        lte: toDate,
+        gte: new Date(fromDate.getTime() - 86_400_000),
+        lte: new Date(toDate.getTime() + 86_400_000),
       },
     },
-    having: {
-      // Only return dates where exactly 5 packages are blocked
-      day: {
-        _count: {
-          equals: 5,
-        },
-      },
-    },
+    select: { startsAt: true, endsAt: true },
   });
 
-  return data;
+  const coveredMinutes = new Map<IstDayKey, number>();
+
+  for (const row of rows) {
+    if (!row.startsAt || !row.endsAt) continue;
+
+    // Attribute each closure to the IST day(s) it actually covers, clipping at
+    // the day boundary, so a 22:00 -> 02:00 closure contributes to both.
+    let cursor = row.startsAt;
+    while (cursor < row.endsAt) {
+      const dayKey = istDayKeyOf(cursor);
+      const dayEnd = istInstant(dayKey, MINUTES_IN_IST_DAY);
+      const sliceEnd = row.endsAt < dayEnd ? row.endsAt : dayEnd;
+      const minutes = (sliceEnd.getTime() - cursor.getTime()) / 60_000;
+      coveredMinutes.set(dayKey, (coveredMinutes.get(dayKey) ?? 0) + minutes);
+      cursor = sliceEnd;
+    }
+  }
+
+  const from = istDayKeyOf(fromDate);
+  const to = istDayKeyOf(toDate);
+
+  // Array.from rather than spread: tsconfig sets no `target`, so Map iterators
+  // need downlevelIteration to spread.
+  return Array.from(coveredMinutes.entries())
+    .filter(([dayKey, minutes]) => minutes >= MINUTES_IN_IST_DAY && dayKey >= from && dayKey <= to)
+    // The caller maps `item.day` through `dayKeyOfDateColumn`, so hand back the
+    // same @db.Date shape the groupBy used to return.
+    .map(([dayKey]) => ({ day: dayKeyToDateColumn(dayKey) }))
+    .sort((a, b) => a.day.getTime() - b.day.getTime());
 }
+
+/** A whole IST day in minutes. IST observes no DST, so this is always exact. */
+const MINUTES_IN_IST_DAY = 1440;
 
 export type TGetSchedulesByDateRangeWithBookingCount = Exclude<
   Awaited<ReturnType<typeof getSchedulesByDateRangeWithBookingCount>>,
@@ -319,68 +379,36 @@ export async function findBookingById(bookingId: string) {
   }
 }
 
-export type TGetSchedulePAckages = Awaited<
-  ReturnType<typeof getSchedulePackages>
->;
-export async function getSchedulePackages() {
-  try {
-    const data = await db.schedule.findMany({
-      where: {
-        schedulePackage: {
-          in: ["BREAKFAST", "DINNER", "LUNCH"],
-        },
-      },
-    });
-
-    if (!data) {
-      if (isProd) {
-        console.log("Failed to load schedule details");
-      }
-      return null;
-    }
-
-    return data;
-  } catch (e) {
-    return null;
-  }
-}
-
-export type TGetSchedule = Exclude<
-  Awaited<ReturnType<typeof getSchedule>>,
-  null
->;
-
-export const getSchedule = async () => {
-  const data = await db.schedule.findMany({
-    where: {
-      schedulePackage: "BREAKFAST",
-    },
-  });
-
-  if (!data) {
-    console.log("failed to fetch schedule");
-    return null;
-  }
-
-  return data;
-};
-
 export type TScheduleData = Schedule;
 
-export type TgetupComingScheduleDates = {
-  breakfast: { date: string; status: $Enums.SCHEDULE_STATUS }[];
-  lunch: { date: string; status: $Enums.SCHEDULE_STATUS }[];
-  sunset: { date: string; status: $Enums.SCHEDULE_STATUS }[];
-  dinner: { date: string; status: $Enums.SCHEDULE_STATUS }[];
-  custom: { date: string; status: $Enums.SCHEDULE_STATUS }[];
+/**
+ * Upcoming sailings, flat and in running order.
+ *
+ * Was a record of five slot-named arrays until 2026-08-decouple-slots. That
+ * shape could not represent two evening departures on one date — the second had
+ * nowhere to go — and it forced every consumer to know the slot vocabulary just
+ * to iterate. A list needs neither.
+ */
+export type TUpcomingSailing = {
+  scheduleId: string;
+  date: IstDayKey;
+  startsAt: Date | null;
+  endsAt: Date | null;
+  status: $Enums.SCHEDULE_STATUS;
 };
+
+export type TgetupComingScheduleDates = TUpcomingSailing[];
 
 export const getManySchedulesAndTotalBookingCount = async () => {
   try {
     const data = await db.schedule.findMany({
       where: {
+        // IST day, not the UTC date — see `getScheduleWithBookingCount` above
+        // for why those are not the same question. This one feeds the admin
+        // dashboard's boat-occupancy list, so the stale day arrived complete
+        // with its booking totals and read as live demand.
         day: {
-          gte: new Date(Date.now()),
+          gte: dayKeyToDateColumn(istToday()),
         },
         scheduleStatus: {
           in: ["AVAILABLE", "EXCLUSIVE"],
@@ -394,7 +422,6 @@ export const getManySchedulesAndTotalBookingCount = async () => {
         day: true,
         startsAt: true,
         endsAt: true,
-        schedulePackage: true,
         scheduleStatus: true,
         Package: {
           select: {
@@ -428,88 +455,39 @@ export const getupComingScheduleDates = async () => {
   try {
     const data = await db.schedule.findMany({
       where: {
+        // IST day, not the UTC date — see `getScheduleWithBookingCount` above.
+        // This is the worst of the five to get wrong: `take: 60` is applied
+        // AFTER the filter, so a stale day does not merely appear at the top of
+        // the upcoming list, it consumes slots that a real future sailing would
+        // otherwise have had.
         day: {
-          gte: new Date(Date.now()),
+          gte: dayKeyToDateColumn(istToday()),
         },
       },
+      select: {
+        id: true,
+        day: true,
+        startsAt: true,
+        endsAt: true,
+        scheduleStatus: true,
+      },
+      // Ordered here rather than by the caller: `take` without an order is an
+      // arbitrary 60 rows, which used to be masked by the per-slot bucketing.
+      orderBy: [{ startsAt: "asc" }, { id: "asc" }],
       take: 60,
     });
 
-    let scheduledDate: TgetupComingScheduleDates = {
-      breakfast: [],
-      dinner: [],
-      sunset: [],
-      lunch: [],
-      custom: [],
-    };
-
-    if (!data) {
-      return null;
-    }
-
-    for (const item of data) {
-      if (isStatusLunch(item.schedulePackage)) {
-        scheduledDate.lunch.push({
-          date: dayKeyOfDateColumn(item.day),
-          status: item.scheduleStatus,
-        });
-        continue;
-      }
-      if (isStatusSunset(item.schedulePackage)) {
-        scheduledDate.sunset.push({
-          date: dayKeyOfDateColumn(item.day),
-          status: item.scheduleStatus,
-        });
-        continue;
-      }
-      if (isStatusDinner(item.schedulePackage)) {
-        scheduledDate.dinner.push({
-          date: dayKeyOfDateColumn(item.day),
-          status: item.scheduleStatus,
-        });
-        continue;
-      }
-      if (isStatusBreakfast(item.schedulePackage)) {
-        scheduledDate.breakfast.push({
-          date: dayKeyOfDateColumn(item.day),
-          status: item.scheduleStatus,
-        });
-        continue;
-      }
-      scheduledDate.custom.push({
-        date: dayKeyOfDateColumn(item.day),
-        status: item.scheduleStatus,
-      });
-    }
-    return scheduledDate;
+    return data.map((item) => ({
+      scheduleId: item.id,
+      date: dayKeyOfDateColumn(item.day),
+      startsAt: item.startsAt,
+      endsAt: item.endsAt,
+      status: item.scheduleStatus,
+    })) satisfies TgetupComingScheduleDates;
   } catch (error) {
     console.log("ERROR TRACE-: schedule.ts", "\n", error);
     return null;
   }
-};
-
-export const getScheduleByDayOrStatus = async ({
-  ScheduleDate,
-  ScheduleTime,
-  packageId,
-}: TScheduleCreateSchema) => {
-  return await db.schedule.findFirst({
-    where: {
-      AND: [
-        {
-          day: new Date(ScheduleDate),
-          OR: [
-            {
-              packageId,
-            },
-            {
-              schedulePackage: ScheduleTime,
-            },
-          ],
-        },
-      ],
-    },
-  });
 };
 
 export const getSchedulesByDateOrNow = async (ScheduleDate: string) => {
@@ -531,8 +509,9 @@ export const getAllSchedules = async () => {
   try {
     const schedules = await db.schedule.findMany({
       where: {
+        // IST day, not the UTC date — see `getScheduleWithBookingCount` above.
         day: {
-          gte: new Date(Date.now()),
+          gte: dayKeyToDateColumn(istToday()),
         },
       },
       select: {
@@ -540,7 +519,6 @@ export const getAllSchedules = async () => {
         day: true,
         startsAt: true,
         endsAt: true,
-        schedulePackage: true,
         scheduleStatus: true,
         Package: {
           select: {
@@ -599,15 +577,15 @@ export const getAllSchedules = async () => {
 export const getSchedulesAndBookingByDate = async () => {
   const schedules = await db.schedule.findMany({
     where: {
+      // IST day, not the UTC date — see `getScheduleWithBookingCount` above.
       day: {
-        gte: new Date(Date.now()),
+        gte: dayKeyToDateColumn(istToday()),
       },
     },
     select: {
       day: true,
       startsAt: true,
       endsAt: true,
-      schedulePackage: true,
       scheduleStatus: true,
       id: true,
       Package: {
@@ -630,11 +608,11 @@ export const getSchedulesAndBookingByDate = async () => {
   }
   const formattedData: TScheduleBooking[] = [];
   for (const schedule of schedules) {
-    let bookedSeats = 0;
     let { Booking, ...rest } = schedule;
-    Booking.forEach((value) => {
-      bookedSeats = value.numOfAdults + value.numOfBaby + value.numOfChildren;
-    });
+    // `=` rather than `+=` here until 2026-08-decouple-slots, so a schedule with
+    // several bookings reported only the LAST party's size. Every multi-booking
+    // sailing looked emptier than it was.
+    const bookedSeats = Booking.reduce((total, b) => total + partySize(b), 0);
     formattedData.push({
       ...rest,
       bookedSeats: bookedSeats,
@@ -669,7 +647,6 @@ export async function getBookingsByScheduleId(id: string) {
         },
         schedule: {
           select: {
-            schedulePackage: true,
             day: true,
             startsAt: true,
             endsAt: true,

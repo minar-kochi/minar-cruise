@@ -29,3 +29,14 @@ export const MAX_BOAT_SEAT = 150;
 export const DEFAULT_MIN_LEAD_TIME_HOURS = 2;
 
 export const MIN_NEW_BOOKING_COUNT = 30;
+
+/**
+ * Fallback for `BookingConfig.reservationHoldMinutes` when the singleton row is
+ * missing. Added by 2026-08-decouple-slots along with reserve-before-pay.
+ *
+ * Sized against the Razorpay checkout session — the gap between creating an
+ * order and the customer finishing payment — not the booking lead time. Too
+ * short and a slow payer loses their seat mid-checkout; too long and an
+ * abandoned checkout keeps the boat off sale.
+ */
+export const RESERVATION_HOLD_MINUTES = 15;

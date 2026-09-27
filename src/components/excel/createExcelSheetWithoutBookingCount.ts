@@ -88,8 +88,7 @@ export async function createExcelSheetWithoutBookingCount({
 
   // TABLE BODY -------------------------------------------------------------------
   Schedules.map((schedule, i) => {
-    const { Package, day, schedulePackage, scheduleStatus, startsAt, endsAt } =
-      schedule;
+    const { Package, day, scheduleStatus, startsAt, endsAt } = schedule;
     const rowIndex = i + TableDataStartingIndex;
     const dateStr = formatIstDate(day, "dateSlash");
     const dayStr = formatDayKey(dayKeyOfDateColumn(day), "dateFull").split(" ")[0];
@@ -102,7 +101,9 @@ export async function createExcelSheetWithoutBookingCount({
       day: dayStr,
       duration: fromToTime,
       package: Package?.title,
-      type: schedulePackage,
+      // Was the slot name. A sailing is its window now, and a date may carry
+      // two of the same package — which a slot name could not have told apart.
+      type: formatIstRange(startsAt, endsAt),
       status: scheduleStatus,
     });
 

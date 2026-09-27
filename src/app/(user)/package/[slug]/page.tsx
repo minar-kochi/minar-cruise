@@ -10,11 +10,15 @@ import TermsAndConditionsCard from "@/components/packages/TermsAndConditionsCard
 import { CONSTANTS } from "@/constants/data/assets";
 import { db } from "@/db";
 
-import { getPackageById } from "@/db/data/dto/package";
+import { getPackageById, notEnquiryOnlyCustom } from "@/db/data/dto/package";
 import { constructMetadata } from "@/lib/helpers/constructMetadata";
 import { parseIstDayKey } from "@/lib/datetime";
 import { cn, flattenObject } from "@/lib/utils";
-import { isPackageStatusExclusive } from "@/lib/validators/Package";
+import {
+  isPackageStatusExclusive,
+  isPrivateSailingPackage,
+} from "@/lib/validators/Package";
+import { cuidRegex } from "@/lib/helpers/regex";
 import { Baby, Clock, User } from "lucide-react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -28,6 +32,11 @@ interface IPackagePage {
   };
   searchParams?: {
     selectedDate?: string;
+    /**
+     * Which of `selectedDate`'s sailings the link meant — search results are
+     * individual sailings, and a day can hold several of one package.
+     */
+    scheduleId?: string;
   };
 }
 export const maxDuration = 25;
@@ -101,9 +110,7 @@ export async function generateMetadata({
 export async function generateStaticParams() {
   const packageSlug = await db.package.findMany({
     where: {
-      packageCategory: {
-        not: "CUSTOM",
-      },
+      ...notEnquiryOnlyCustom,
       isVisible: true,
     },
     select: {
@@ -125,6 +132,16 @@ export default async function PackagePage({
   // branded type the store and form now require.
   const parsedDate = parseIstDayKey(searchParams?.selectedDate);
 
+  // Shape-checked only, and only meaningful with a date: whether the id is
+  // really a sailing of this package on that day is decided client-side by
+  // `pickSelectedSailing` (which falls back to the day's first sailing) and,
+  // at payment, by `resolveSailingForBooking`. A malformed value is dropped
+  // rather than 404ing a page a customer followed a link to.
+  const parsedScheduleId =
+    parsedDate && cuidRegex.test(searchParams?.scheduleId ?? "")
+      ? searchParams?.scheduleId
+      : undefined;
+
   const data = await getPackageById({ slug });
 
   // A hidden package must not be reachable by its URL either, or "hide" would
@@ -140,10 +157,31 @@ export default async function PackagePage({
         />
       </Bounded>
     );
+  /**
+   * The flag alone is not enough. An EXCLUSIVE package with
+   * `isBookableOnline = true` (an admin toggle away) rendered the online form,
+   * but `getSchedulesByPackageIdAndDate` refuses every private-sailing package
+   * — so the calendar sat under "Loading Schedules…" forever, and payment
+   * (`findPackageByIdExcludingCustomAndExclusive`) would have refused it too.
+   * A whole-boat charter is arranged by enquiry whatever the flag says, so the
+   * public side asks the same `isPrivateSailingPackage` question the server
+   * does and shows the enquiry card instead.
+   */
+  const isOnlineBookable =
+    data.bookingRule.isBookableOnline &&
+    !isPrivateSailingPackage({
+      packageCategory: data.packageCategory,
+      isBookableOnline: data.bookingRule.isBookableOnline,
+    });
+
   return (
     <Bounded className="md:px-1 ">
       <div className="">
-        <PackageHeader data={data} />
+        <PackageHeader
+          data={data}
+          initialDate={parsedDate ?? undefined}
+          initialScheduleId={parsedScheduleId}
+        />
 
         <div className="grid md:gap-3  2md:grid-cols-3   ">
           <div className="2md:col-span-2 2md:row-start-1 2md:col-start-1">
@@ -165,10 +203,14 @@ export default async function PackagePage({
              * The column defaults to true, so EXCLUSIVE/CUSTOM only match the
              * old `isPackageStatusExclusive` behaviour because the seed sets it
              * false for them explicitly — see prisma/data/dbPackage.ts.
+             *
+             * `isOnlineBookable` is that setting AND "not a private-sailing
+             * package" — see its definition above.
              */}
-            {data.bookingRule.isBookableOnline ? (
+            {isOnlineBookable ? (
               <PackageForm
                 defaultDate={parsedDate ?? undefined}
+                defaultScheduleId={parsedScheduleId}
                 adultPrice={data.adultPrice}
                 childPrice={data.childPrice}
                 packageId={data.id}
@@ -184,6 +226,8 @@ export default async function PackagePage({
             <PackageAmmenties
               data={data}
               defaultDate={parsedDate ?? undefined}
+              defaultScheduleId={parsedScheduleId}
+              isOnlineBookable={isOnlineBookable}
               bookingRule={data.bookingRule}
             />
           </div>

@@ -1,6 +1,5 @@
 import readline from "node:readline";
 import { generateRandomDigits } from "./generateRandom";
-import { Truculenta } from "next/font/google";
 
 const prompt = (query: string) =>
   new Promise((resolve) => rl.question(query, resolve));

@@ -18,24 +18,10 @@ import {
   parseIstDayKey,
 } from "@/lib/datetime";
 
-/**
- * The longest sailing we will believe when a return time appears to precede its
- * departure. Longest legitimate cruise is 4h (max Package.duration = 240);
- * longest override observed in production is 5h.
- *
- * Under the ceiling, "22:00 -> 00:00" is a real midnight crossing and the end
- * rolls to the next IST day. Over it, the input is a typo — production held one
- * such row, "11:00:PM -> 03:00:PM", which would otherwise have become a
- * 16-hour cruise. We refuse to guess rather than invent a sailing.
- */
-export const MAX_CRUISE_MINUTES = 360;
-
 export type ScheduleInstants = {
   startsAt: Date | null;
   endsAt: Date | null;
   isTimeOverridden: boolean;
-  /** Set when a return time could not be resolved and a human must look. */
-  needsTimeReview: boolean;
 };
 
 /** A schedule with no departure at all — a BLOCKED slot marker. */
@@ -43,7 +29,6 @@ export const TIMELESS: ScheduleInstants = {
   startsAt: null,
   endsAt: null,
   isTimeOverridden: false,
-  needsTimeReview: false,
 };
 
 function toDayKey(day: Date | IstDayKey | string): IstDayKey | null {
@@ -115,28 +100,46 @@ export function deriveScheduleInstants(args: {
 
   const isTimeOverridden = overrideStart !== null && overrideEnd !== null;
 
+  // A start with no duration and no return override. Unreachable from the two
+  // admin procedures — Package.startMinutesIst and Package.duration are both
+  // NOT NULL — but the function stays total rather than asserting it.
   if (rawEnd === null) {
     return {
       startsAt: istInstant(dayKey, startMin),
       endsAt: null,
       isTimeOverridden,
-      needsTimeReview: false,
     };
   }
 
-  let endMin: number | null;
-  if (rawEnd > startMin) {
-    endMin = rawEnd;
-  } else if (rawEnd + 1440 - startMin <= MAX_CRUISE_MINUTES) {
-    endMin = rawEnd + 1440; // crosses midnight into the next IST day
-  } else {
-    endMin = null; // implausible — refuse to guess
-  }
+  /**
+   * A return at or before the departure ALWAYS means the following IST day.
+   *
+   * There used to be a ceiling here — MAX_CRUISE_MINUTES = 360 — above which
+   * such a pair was read as a typo and the schedule was written with
+   * `endsAt: null`. That combination is illegal: the `Schedule_instants_present`
+   * CHECK (prisma/sql/2026-08-tz/004_contract.sql) requires both instants on any
+   * non-BLOCKED row. So a legitimate 23:00 -> 08:25 overnight cruise reached the
+   * dashboard as an opaque 500 from a constraint violation the router then
+   * discarded without logging. The ceiling was manufacturing the failure it
+   * existed to prevent.
+   *
+   * Two times-of-day cannot distinguish "overnight" from "typo", so this no
+   * longer tries. The cost is that a real typo becomes a long sailing instead of
+   * an error — which `findOverlappingSchedule` then catches, because a window
+   * that long collides with almost anything else on the calendar.
+   *
+   * `rawEnd === startMin` therefore reads as a 24-hour sailing. The refine in
+   * ScheduleValidtor.ts rejects that at the wire before it gets here.
+   *
+   * The span is now bounded only by the inputs, and is provably at most 1440
+   * minutes — `MAX_SAILING_MINUTES` in @/lib/helpers/scheduleOverlap depends on
+   * that bound to size its index scan. The two must move together.
+   */
+  const endMin = rawEnd > startMin ? rawEnd : rawEnd + 1440;
 
   return {
     startsAt: istInstant(dayKey, startMin),
-    endsAt: endMin === null ? null : istInstant(dayKey, endMin),
+    endsAt: istInstant(dayKey, endMin),
     isTimeOverridden,
-    needsTimeReview: endMin === null,
   };
 }

@@ -30,6 +30,17 @@ const TABLES = [
   "FoodMenu",
   "BookingConfig",
   "TaxConfiguration",
+  // Nothing writes these yet, but they are in the list because "complete" above
+  // is a rule and not an aspiration. Two of them would bite quietly:
+  // `SiteConfig` / `SiteSectionVisibility` are the singletons `getSiteConfig`
+  // reads on every public page, and `Seo` is referenced BY `PackageSeo` rather
+  // than the other way round, so truncating `PackageSeo` does not cascade to it.
+  "BlogSeo",
+  "Blog",
+  "Seo",
+  "Image",
+  "SiteSectionVisibility",
+  "SiteConfig",
 ] as const;
 
 export async function truncateAll() {
@@ -68,7 +79,6 @@ export async function seedBaseline(
   const pkg = await db.package.create({
     data: {
       title: "Test Breakfast Cruise",
-      packageType: "Cruise",
       description: "A package that exists only for tests.",
       adultPrice: overrides.adultPrice ?? 100_000, // ₹1000 in paise
       childPrice: overrides.childPrice ?? 50_000, //  ₹500 in paise

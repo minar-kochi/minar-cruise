@@ -56,12 +56,18 @@ model SiteSectionVisibility {
 // The row is always upserted with id "singleton"; never create a second row.
 // Falls back to src/constants/config/business.ts when the row is missing.
 model BookingConfig {
-  id                        String   @id @default("singleton")
-  maxBoatSeat               Int      @default(150)
-  defaultMinLeadTimeHours   Float    @default(2)
-  defaultMinNewBookingCount Int      @default(30)
-  createdAt                 DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt                 DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+  id                        String @id @default("singleton")
+  maxBoatSeat               Int    @default(150)
+  defaultMinLeadTimeHours   Float  @default(2)
+  defaultMinNewBookingCount Int    @default(30)
+
+  /// How long a RESERVED booking holds its seats before the hold lapses.
+  /// Sized against the Razorpay checkout session, not the booking lead time —
+  /// this is the gap between "order created" and "customer finished paying".
+  reservationHoldMinutes Int @default(15)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 }
 
 // add description
@@ -87,11 +93,40 @@ model Booking {
   numOfChildren Int
   numOfAdults   Int
   numOfBaby     Int
-  description   String @db.Text()
 
-  //Change this to schedule (Schedules are tied up with the Booking.)
-  paymentsId String
-  payment    Payments @relation(fields: [paymentsId], references: [id])
+  /// Free text. Historically ALSO used as a status field — production carries
+  /// 137 rows reading CLOSED/BLOCKED/DUMMY (and the misspellings CLOESD,
+  /// C;LOSED, DUMMYH) which are admin capacity block-outs written as fake
+  /// bookings. `status` replaces that use; those rows were classified as
+  /// ADMIN_HOLD by 2026-08-decouple-slots/004. Nothing should switch on this
+  /// string again.
+  description String @db.Text()
+
+  /// The booking's own lifecycle. Added by 2026-08-decouple-slots.
+  ///
+  /// Deliberately has NO default: every write site must state its intent, so
+  /// the compiler finds them all. A row is RESERVED the moment a Razorpay order
+  /// is created and CONFIRMED only by the order.paid webhook.
+  status BOOKING_STATUS
+
+  /// Set at reservation, cleared conceptually once CONFIRMED. A RESERVED row
+  /// past this instant no longer consumes seats — expiry is evaluated lazily in
+  /// the seat query rather than by a sweep, so there is no cron to fall behind.
+  holdExpiresAt DateTime? @db.Timestamptz(3)
+
+  /// The order this booking was reserved against, and the total quoted at that
+  /// moment. The webhook asserts BOTH before confirming, which is what lets the
+  /// payload be distrusted: notes carry only an id, and everything else is
+  /// compared against what we already wrote.
+  razorpayOrderId  String? @unique
+  quotedTotalPaise Int?
+
+  /// NULLABLE since 2026-08-decouple-slots: a RESERVED booking has not been
+  /// paid, so it has no Payments row yet. The webhook creates one on order.paid.
+  /// (Production already had 42 Payments rows with no Booking, so payments
+  /// already outlived bookings in the other direction.)
+  paymentsId String?
+  payment    Payments? @relation(fields: [paymentsId], references: [id])
 
   userId String
   user   User   @relation(fields: [userId], references: [id])
@@ -111,6 +146,34 @@ model Booking {
   @@index([paymentsId]) // For payment lookups
   @@index([createdAt]) // For date-based filtering
   @@index([userId, createdAt]) // Composite for user's recent bookings
+  /// The seat count runs `WHERE scheduleId = ? AND status IN (...)` on every
+  /// booking attempt and inside the payment transaction's FOR UPDATE window,
+  /// so it is the hottest read on this table.
+  @@index([scheduleId, status])
+  /// Sweeping or reporting on holds that lapsed without payment.
+  @@index([status, holdExpiresAt])
+}
+
+/// A booking's lifecycle. Added by 2026-08-decouple-slots, which moved seat
+/// reservation to BEFORE the Razorpay order instead of after the webhook.
+///
+/// Member order matters and is append-only: `db push` emits
+/// `ALTER TYPE ... ADD VALUE` (appending) while `migrate diff --from-empty`
+/// emits declaration order, so reordering makes production and minar_test
+/// disagree permanently. Same hazard already documented on PROCESSING_STATUS.
+enum BOOKING_STATUS {
+  /// Seats are held, no money has moved. Consumes capacity until holdExpiresAt.
+  RESERVED
+  /// Paid, via the order.paid webhook. The terminal happy state.
+  CONFIRMED
+  /// A RESERVED hold that lapsed unpaid. Consumes nothing; kept for forensics.
+  EXPIRED
+  /// Cancelled after confirmation. Consumes nothing.
+  CANCELLED
+  /// An admin block-out, not a customer. Consumes seats exactly like CONFIRMED
+  /// — that is the entire point of it. Replaces writing "CLOSED" into
+  /// `description` and hoping nothing parsed it.
+  ADMIN_HOLD
 }
 
 enum BOOKING_LINK_STATUS {
@@ -134,10 +197,9 @@ model BookingLink {
   status BOOKING_LINK_STATUS @default(ACTIVE)
 
   // ---- what is being sold ------------------------------------------------
-  packageId       String
-  Package         Package        @relation(fields: [packageId], references: [id], onDelete: Restrict)
-  scheduleDay     DateTime       @db.Date()
-  schedulePackage SCHEDULED_TIME
+  packageId   String
+  Package     Package  @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  scheduleDay DateTime @db.Date()
 
   /// The departure this link was sold against, frozen at generation time — the
   /// same principle as the price snapshot below.
@@ -217,14 +279,24 @@ model FoodMenu {
   Package Package[]
 }
 
-enum SCHEDULED_TIME {
-  BREAKFAST
-  LUNCH
-  SUNSET
-  DINNER
-  CUSTOM
-}
-
+// REMOVED in prisma/sql/2026-08-decouple-slots.
+//
+// NOTE the `//`, not `///`. Prisma attaches a `///` block to the NEXT
+// declaration, so writing this as a doc comment made an obituary for a deleted
+// enum become the generated documentation of SCHEDULE_STATUS in the DMMF.
+//
+// `SCHEDULED_TIME` (BREAKFAST/LUNCH/SUNSET/DINNER/CUSTOM) used to be a
+// Schedule's identity, via `@@unique([day, schedulePackage])`. That allowed
+// exactly one sailing per (IST day, slot) — five a day, ever — which is why a
+// second early-morning departure could not be created.
+//
+// A sailing is a TIME WINDOW. `startsAt`/`endsAt` already say so precisely, and
+// `Schedule_no_overlapping_sailings` already enforces one boat, one sailing.
+// The slot name added nothing the instants did not, and it could not express
+// "the 15:30 one, not the 17:30 one".
+//
+// `PACKAGE_CATEGORY` is NOT affected — it is a Package concern (public
+// filters, /search, card gradients) and stays.
 enum SCHEDULE_STATUS {
   BLOCKED //single button value change
   MAINTENANCE // removed.
@@ -239,7 +311,7 @@ model Schedule {
   ///
   /// KEPT alongside `startsAt` on purpose. It is what the customer actually
   /// picked, the grouping key for every calendar screen, the term
-  /// `resolveScheduleForPackageDate` matches on to decide which schedule a
+  /// `resolveSailingForBooking` matches on to decide which schedule a
   /// payment attaches to, and the only thing `groupBy(['day'])` can use.
   /// Deriving it from `startsAt` would need `AT TIME ZONE` per row and lose the
   /// index.
@@ -257,9 +329,13 @@ model Schedule {
   /// after `day` for a sailing that crosses midnight; that is why it is an
   /// instant and not a second time-of-day column.
   ///
-  /// NULL only for BLOCKED rows, which mark "this slot is closed on this day"
-  /// and have no sailing at all. 229 such rows in production, referenced by
-  /// zero bookings — which is what makes nullable safe here.
+  /// NOT NULL in practice on every row — see `Schedule_instants_present`, which
+  /// 2026-08-decouple-slots tightened from "unless BLOCKED" to "always".
+  ///
+  /// They stay OPTIONAL in Prisma only because a BLOCKED row could not carry
+  /// instants before that migration; the CHECK is the real contract. A BLOCKED
+  /// row is now a CLOSURE over a window (see `scheduleStatus`), so it needs
+  /// instants exactly as much as a sailing does.
   startsAt DateTime? @db.Timestamptz(3)
   endsAt   DateTime? @db.Timestamptz(3)
 
@@ -267,19 +343,37 @@ model Schedule {
   /// old fromTime/toTime override. Informational, for the admin UI only.
   isTimeOverridden Boolean @default(false)
 
-  packageId       String?
-  schedulePackage SCHEDULED_TIME
-  scheduleStatus  SCHEDULE_STATUS
-  Package         Package?        @relation(fields: [packageId], references: [id])
-  Booking         Booking[]
-  BookingLink     BookingLink[]
-  createdAt       DateTime        @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime        @default(now()) @updatedAt @db.Timestamptz(3)
+  /// NULL on a BLOCKED row — a closure belongs to the boat, not to a package.
+  packageId String?
 
-  /// Nothing at the DB level previously stopped two rows sharing a (day, slot),
-  /// which is why resolveScheduleForPackageDate has to disambiguate at pay
-  /// time. Production is already clean, so this builds as-is.
-  @@unique([day, schedulePackage])
+  /// AVAILABLE / EXCLUSIVE = a sailing.
+  /// BLOCKED = a CLOSURE over [startsAt, endsAt): the boat is unavailable then,
+  /// and nothing may be booked or created inside it. A whole-day closure is
+  /// simply a closure spanning IST midnight → next IST midnight (1440 min); it
+  /// needs no separate shape, and `MAX_SAILING_MINUTES` is already exactly 1440
+  /// so the overlap scan covers it unchanged.
+  ///
+  /// Closures are enforced by the same EXCLUDE constraint as sailings —
+  /// 2026-08-decouple-slots dropped the `scheduleStatus <> 'BLOCKED'` term that
+  /// used to exempt them.
+  scheduleStatus SCHEDULE_STATUS
+
+  Package     Package?      @relation(fields: [packageId], references: [id])
+  Booking     Booking[]
+  BookingLink BookingLink[]
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @default(now()) @updatedAt @db.Timestamptz(3)
+
+  /// There is deliberately NO unique constraint here any more.
+  ///
+  /// `@@unique([day, schedulePackage])` was the cap: one sailing per (day,
+  /// slot). Uniqueness is now a TIME property, and it is enforced by
+  /// `Schedule_no_overlapping_sailings` (EXCLUDE USING gist over
+  /// tstzrange(startsAt, endsAt, '[)')) — which is strictly stronger, because
+  /// it also catches two rows that merely intersect rather than coincide.
+  /// Prisma cannot express an exclusion constraint, so it lives in
+  /// prisma/sql/2026-08-decouple-slots/006_contract.sql and is invisible to
+  /// `db push`.
   @@index([day]) // Essential for date-based queries
   @@index([packageId]) // For package-schedule relationships
   @@index([scheduleStatus]) // For filtering by status
@@ -287,6 +381,10 @@ model Schedule {
   @@index([packageId, day]) // For package availability queries
   @@index([startsAt]) // "next sailing", lead-time sweeps
   @@index([scheduleStatus, startsAt]) // replaces the lexicographic (day, fromTime) ordering
+  /// "every departure for this package on this date, in running order" — the
+  /// query the departure picker and `alternatives[]` are built on, and the one
+  /// that only became a multi-row result once the unique index went away.
+  @@index([packageId, day, startsAt])
 }
 
 model Amenities {
@@ -323,7 +421,6 @@ enum PACKAGE_CATEGORY {
 model Package {
   id          String @id @default(cuid())
   title       String
-  packageType String
   description String
   childPrice  Int
   adultPrice  Int
@@ -376,6 +473,21 @@ model Package {
   /// When false the package is still listed but takes enquiries rather than
   /// online bookings. Distinct from `isVisible`, which removes it entirely.
   isBookableOnline Boolean        @default(true)
+
+  /// When true, customers can book only the sailings an admin has created —
+  /// a New Year's Eve cruise that exists on one night of the year. The
+  /// minimum-party rule that lets a large group open a sailing on any date
+  /// (`minNewBookingCount`) does not apply: there is no date to open.
+  /// When false, a big enough party may open a new sailing, always at the
+  /// package's own departure time and duration — never a time of their choosing.
+  onlyScheduledSailings Boolean  @default(false)
+
+  /// Listed in the package carousel (home page and every package page) and in
+  /// the home page's main package grid.
+  showInCarousel Boolean @default(false)
+
+  /// Listed in the home page's "Special Cruises" section.
+  showInSpecialSection Boolean @default(false)
   Schedule         Schedule[]
   packageImage     PackageImage[]
   PackageSeo       PackageSeo[]
@@ -385,7 +497,6 @@ model Package {
 
   @@index([slug, id])
   @@index([packageCategory]) // For filtering by category
-  @@index([packageType]) // If used for filtering
   @@index([adultPrice]) // For price-based sorting/filtering
   @@index([childPrice]) // For price-based sorting/filtering
 }
@@ -400,11 +511,39 @@ enum PROCESSING_STATUS {
   PROCESSING
   FAILED
   SUCCESS
+
+  /// An authentic delivery that was recorded but that this route does not
+  /// dispatch — anything whose `event` is not `order.paid`.
+  ///
+  /// Terminal: never retried, kept for the audit trail. Distinct from SUCCESS,
+  /// which asserts that a booking exists. Before this, such a delivery parked a
+  /// row at PROCESSING for good, indistinguishable from a genuinely stuck
+  /// `order.paid` and never reaped, since only SUCCESS rows are cleaned up.
+  ///
+  /// APPENDED, not inserted. `db push` emits `ALTER TYPE ... ADD VALUE`, which
+  /// appends, while `migrate diff --from-empty` (how tests/setup-test-db.sh
+  /// builds minar_test) emits declaration order. Reordering these makes the two
+  /// databases disagree and `migrate diff` report drift for ever.
+  IGNORED
 }
 
 model Events {
-  id                    String            @id @unique @default(cuid())
-  eventId               String
+  id String @id @unique @default(cuid())
+
+  /// Razorpay's `x-razorpay-event-id`, and the webhook's idempotency key.
+  ///
+  /// UNIQUE, not merely indexed. `processEvent` reads this key and then inserts,
+  /// and without a constraint two concurrent deliveries of the same event both
+  /// read nothing and both insert — so the table that exists to make redelivery
+  /// safe did not. What actually prevented a double booking was `Booking.id`
+  /// being the cuid frozen into the Razorpay notes, so the second transaction
+  /// collided on the primary key: the right outcome reached by the wrong route,
+  /// and reported as a failed delivery rather than a clean duplicate.
+  ///
+  /// With this constraint the loser of the race gets P2002, which
+  /// `processEvent` reads as "the other delivery won" and turns into the normal
+  /// SUCCESS/PROCESSING answer.
+  eventId String @unique
   description           String?
   FailedCount           Int
   status                PROCESSING_STATUS
@@ -417,7 +556,7 @@ model Events {
   booking   Booking? @relation(fields: [bookingId], references: [id])
   bookingId String?
 
-  @@index([eventId])
+  // No @@index([eventId]): @unique already creates one.
   @@index([status]) // For filtering by processing status
   @@index([createdAt]) // For time-based queries
   @@index([status, createdAt]) // For recent failed events, etc.

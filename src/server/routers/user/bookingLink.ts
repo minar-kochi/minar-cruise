@@ -8,7 +8,7 @@ import {
   MIN_ORDER_PAISE,
 } from "@/lib/helpers/bookingLink/quote";
 import { verifyRecaptcha } from "@/lib/helpers/recaptcha";
-import { resolveScheduleForPackageDate } from "@/lib/helpers/resolveScheduleForPackageDate";
+import { resolveSailingForBooking } from "@/lib/helpers/resolveSailingForBooking";
 import {
   bookingLinkCheckoutSchema,
   bookingLinkTokenSchema,
@@ -16,8 +16,7 @@ import {
 import { publicProcedure, router } from "@/server/trpc";
 import { TRPCError } from "@trpc/server";
 import { dayKeyOfDateColumn } from "@/lib/datetime";
-import { CreateBookingForCreateSchedule } from "./userBookingCreateScheduleTRPC";
-import { CreateBookingForExistingSchedule } from "./userBookingExistingScheduleTRPC";
+import { reserveBookingAndCreateOrder } from "./reserveBookingAndCreateOrder";
 
 /**
  * Reject a link that is no longer usable, with a message the customer can act
@@ -97,7 +96,6 @@ export const bookingLink = router({
         package: {
           title: link.Package.title,
           description: link.Package.description,
-          packageType: link.Package.packageType,
           duration: link.Package.duration,
           amenities:
             link.Package.amenities?.items.map((item) => item.label) ?? [],
@@ -158,7 +156,7 @@ export const bookingLink = router({
        */
       // `dayKeyOfDateColumn`, not a formatter: this value selects the sailing
       // the customer pays for. See the note in admin/bookingLink.ts.
-      const resolved = await resolveScheduleForPackageDate({
+      const resolved = await resolveSailingForBooking({
         packageId: link.packageId,
         scheduleId: link.scheduleId ?? undefined,
         selectedScheduleDate: dayKeyOfDateColumn(link.scheduleDay),
@@ -182,28 +180,31 @@ export const bookingLink = router({
         token: input.recaptchaToken ?? null,
       };
 
-      const order =
-        resolved.decider === "schedule.existing"
-          ? await CreateBookingForExistingSchedule({
-              input: sharedInput,
-              packageIdExists: resolved.packageIdExists,
-              schedule: resolved.schedule,
-              pricingOverride: { amountPaise: quote.payableNowPaise },
-              extraNotes: { bookingLinkId: link.id },
-            })
-          : await CreateBookingForCreateSchedule({
-              input: sharedInput,
-              packageIdExists: resolved.packageIdExists,
-              scheduleTime: resolved.scheduleTime,
-              pricingOverride: { amountPaise: quote.payableNowPaise },
-              extraNotes: { bookingLinkId: link.id },
-              skipMinimumCountCheck: link.allowBelowMinimum,
-            });
+      // One call for both deciders. `skipMinimumCountCheck` is harmless on the
+      // existing-schedule branch — the party-size floor only gates OPENING a
+      // new sailing — so the branch that existed purely to pass it is gone.
+      const order = await reserveBookingAndCreateOrder({
+        input: sharedInput,
+        resolved,
+        pricingOverride: { amountPaise: quote.payableNowPaise },
+        skipMinimumCountCheck: link.allowBelowMinimum,
+      });
 
       /**
        * Persist what the customer was actually quoted. The webhook prefers
        * these figures over recomputing, so the booking is recorded against the
        * number they saw on screen.
+       *
+       * `reservedBookingId` is also the ONLY route the order.paid webhook has
+       * back to this link — `confirmPaidBooking` finds it by that column. It
+       * deliberately is NOT `bookingId`: that one means "settled", is written
+       * once by the webhook, and is what `assertLinkUsable` refuses on.
+       *
+       * These four facts (order id, quote, counts, reservation) are written in
+       * one statement because they describe ONE attempt and must never
+       * disagree. A customer who abandons this attempt and comes back gets a
+       * second `createOrder`, which overwrites all of them together — see the
+       * note on superseded attempts in the tests.
        */
       await db.bookingLink.update({
         where: { id: link.id },

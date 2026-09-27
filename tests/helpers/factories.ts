@@ -10,9 +10,9 @@
  * the rule and the constraint agree.
  */
 import { db } from "@/db";
-import { dayKeyToDateColumn, type IstDayKey } from "@/lib/datetime";
+import { dayKeyToDateColumn, istInstant, type IstDayKey } from "@/lib/datetime";
 import { deriveScheduleInstants } from "@/lib/helpers/scheduleInstants";
-import type { SCHEDULE_STATUS, SCHEDULED_TIME } from "@prisma/client";
+import type { BOOKING_STATUS, SCHEDULE_STATUS } from "@prisma/client";
 
 export const key = (s: string) => s as IstDayKey;
 
@@ -23,7 +23,6 @@ export async function makeSchedule(args: {
   packageDurationMinutes?: number | null;
   overrideStartMinutes?: number | null;
   overrideEndMinutes?: number | null;
-  schedulePackage?: SCHEDULED_TIME;
   scheduleStatus?: SCHEDULE_STATUS;
 }) {
   const instants = deriveScheduleInstants({
@@ -41,7 +40,6 @@ export async function makeSchedule(args: {
       endsAt: instants.endsAt,
       isTimeOverridden: instants.isTimeOverridden,
       packageId: args.packageId,
-      schedulePackage: args.schedulePackage ?? "BREAKFAST",
       scheduleStatus: args.scheduleStatus ?? "AVAILABLE",
     },
   });
@@ -60,9 +58,14 @@ export async function makeUser(
 }
 
 /**
- * A paid-for booking on a schedule. Used to fill seats when testing capacity —
- * the real booking path runs through the webhook, so this is only for arranging
- * a starting state, never for asserting the write path.
+ * A booking on a schedule. Used to arrange a starting state when testing
+ * capacity — the real path runs through reserve-then-webhook, so this is never
+ * for asserting the write path.
+ *
+ * Defaults to CONFIRMED with a Payments row, which is what a settled booking
+ * looks like. Pass `status` to arrange a hold: only CONFIRMED, ADMIN_HOLD and
+ * an unexpired RESERVED consume seats (see `seatConsumingBookingWhere`), so
+ * that argument is how a test says whether these seats are really taken.
  */
 export async function makeBooking(args: {
   scheduleId: string;
@@ -71,10 +74,19 @@ export async function makeBooking(args: {
   numOfBaby?: number;
   userId?: string;
   totalAmount?: number;
+  status?: BOOKING_STATUS;
+  /** Only meaningful for RESERVED. Defaults to 15 minutes out. */
+  holdExpiresAt?: Date | null;
 }) {
   const userId = args.userId ?? (await makeUser()).id;
+  const status = args.status ?? "CONFIRMED";
+  const isHold = status === "RESERVED";
   return db.booking.create({
     data: {
+      status,
+      holdExpiresAt: isHold
+        ? (args.holdExpiresAt ?? new Date(Date.now() + 15 * 60_000))
+        : null,
       numOfAdults: args.numOfAdults ?? 1,
       numOfChildren: args.numOfChildren ?? 0,
       numOfBaby: args.numOfBaby ?? 0,
@@ -83,7 +95,9 @@ export async function makeBooking(args: {
       // foreign keys (userId) with nested writes (payment.create).
       schedule: { connect: { id: args.scheduleId } },
       user: { connect: { id: userId } },
-      payment: {
+      // A RESERVED hold has not been paid, so it has no Payments row — which is
+      // exactly the state `Booking.paymentsId` was made nullable for.
+      payment: isHold ? undefined : {
         create: {
           totalAmount: args.totalAmount ?? 1000,
           baseAmount: args.totalAmount ?? 1000,
@@ -94,6 +108,25 @@ export async function makeBooking(args: {
           modeOfPayment: "ONLINE",
         },
       },
+    },
+  });
+}
+
+/** A closure: the boat is unavailable for this window. No package, by CHECK. */
+export async function makeClosure(args: {
+  day: IstDayKey;
+  startMinutes?: number;
+  endMinutes?: number;
+}) {
+  return db.schedule.create({
+    data: {
+      day: dayKeyToDateColumn(args.day),
+      // Defaults to the whole IST day — 1440 minutes, the same shape the admin
+      // "close this day" button writes.
+      startsAt: istInstant(args.day, args.startMinutes ?? 0),
+      endsAt: istInstant(args.day, args.endMinutes ?? 1440),
+      packageId: null,
+      scheduleStatus: "BLOCKED",
     },
   });
 }

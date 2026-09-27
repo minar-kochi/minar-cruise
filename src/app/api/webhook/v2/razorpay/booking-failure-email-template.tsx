@@ -16,22 +16,14 @@ import {
 import { FAILED_TO_CREATE_BOOKING_EMAIL } from "./system-send-email";
 
 export function bookingFailureEmailTemplate({
-  scheduleTime,
-  packageTitle,
-  date,
-  adultCount,
-  babyCount,
-  childCount,
-  email,
-  name,
-  contact,
+  bookingId,
+  eventFailedCount,
+  paymentEntity,
   RazerPayEventId,
   eventId,
 }: FAILED_TO_CREATE_BOOKING_EMAIL["payload"]) {
-  const totalGuests =
-    parseInt(adultCount || "0") +
-    parseInt(childCount || "0") +
-    parseInt(babyCount || "0");
+  const contact = paymentEntity?.contact ?? "--";
+  const email = paymentEntity?.email ?? "--";
 
   return (
     <Html>
@@ -90,17 +82,17 @@ export function bookingFailureEmailTemplate({
                 🛳️ Booking Details
               </Heading>
               <Text className="text-[14px] leading-[20px] m-0 mb-1">
-                <strong>Package:</strong> {packageTitle}
+                <strong>Booking ID:</strong> {bookingId}
               </Text>
               <Text className="text-[14px] leading-[20px] m-0 mb-1">
-                <strong>Date:</strong> {date}
+                <strong>Failed deliveries:</strong> {eventFailedCount}
               </Text>
               <Text className="text-[14px] leading-[20px] m-0 mb-1">
-                <strong>Time:</strong> {scheduleTime}
+                <strong>Razorpay payment:</strong> {paymentEntity?.id ?? "--"}
               </Text>
               <Text className="text-[14px] leading-[20px] m-0">
-                <strong>Total Guests:</strong> {totalGuests} (Adults:{" "}
-                {adultCount}, Children: {childCount}, Babies: {babyCount})
+                <strong>Amount captured:</strong>{" "}
+                {paymentEntity?.amount ?? "--"} (paise)
               </Text>
             </Section>
 
@@ -109,7 +101,8 @@ export function bookingFailureEmailTemplate({
                 👤 Customer Information
               </Heading>
               <Text className="text-[14px] leading-[20px] m-0 mb-1">
-                <strong>Name:</strong> {name}
+                <strong>Booking row:</strong> {bookingId} — the seats are held;
+                this delivery could not mark them paid.
               </Text>
               <Text className="text-[14px] leading-[20px] m-0 mb-1">
                 <strong>Email:</strong> {email}

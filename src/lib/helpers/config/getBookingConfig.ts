@@ -5,6 +5,7 @@ import {
   DEFAULT_MIN_LEAD_TIME_HOURS,
   MAX_BOAT_SEAT,
   MIN_NEW_BOOKING_COUNT,
+  RESERVATION_HOLD_MINUTES,
 } from "@/constants/config/business";
 import { TBookingDefaults } from "@/lib/config/bookingConfig.types";
 
@@ -23,6 +24,7 @@ export const FALLBACK_BOOKING_DEFAULTS: TBookingDefaults = {
   maxBoatSeat: MAX_BOAT_SEAT,
   defaultMinLeadTimeHours: DEFAULT_MIN_LEAD_TIME_HOURS,
   defaultMinNewBookingCount: MIN_NEW_BOOKING_COUNT,
+  reservationHoldMinutes: RESERVATION_HOLD_MINUTES,
 };
 
 async function readBookingConfig(): Promise<TBookingDefaults> {
@@ -32,6 +34,7 @@ async function readBookingConfig(): Promise<TBookingDefaults> {
       maxBoatSeat: true,
       defaultMinLeadTimeHours: true,
       defaultMinNewBookingCount: true,
+      reservationHoldMinutes: true,
     },
   });
   return row ?? FALLBACK_BOOKING_DEFAULTS;

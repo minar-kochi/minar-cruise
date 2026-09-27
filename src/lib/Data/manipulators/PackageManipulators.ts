@@ -3,7 +3,6 @@ import {
   isPackageStatusCustom,
   isPackageStatusExclusive,
 } from "@/lib/validators/Package";
-import { isStatusCustom } from "@/lib/validators/Schedules";
 import { $Enums } from "@prisma/client";
 
 export function getPackageTitleWithTimeIfNotExists(

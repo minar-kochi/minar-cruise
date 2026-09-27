@@ -1,64 +1,33 @@
 import { istToday } from "@/lib/datetime";
 import { TScheduleState } from "./ScheduleSlice";
-export const resetUpdates = {
-  breakfast: false,
-  lunch: false,
-  sunset: false,
-  dinner: false,
-  custom: false,
+import { TScheduleDraft } from "@/Types/Schedule/ScheduleSelect";
+
+/**
+ * An untouched draft.
+ *
+ * Every field is `undefined` rather than absent, because `undefined` is a
+ * meaningful state here — it says "inherit the saved schedule, or the package's
+ * default" — and is distinct from `null`, the admin clearing the input.
+ *
+ * This replaces `resetUpdates`, which was five booleans, one per slot. The form
+ * edits one departure at a time and `draftScheduleId` says which, so there is
+ * one draft and one dirty flag to reset.
+ */
+export const emptyScheduleDraft: TScheduleDraft = {
+  packageId: undefined,
+  startMinutes: undefined,
+  endMinutes: undefined,
 };
 
 export const initialState: Required<TScheduleState> = {
   AllSchedulesByDate: {},
   SchedulesWithBookingData: {},
-  currentDateSchedule: {
-    breakfast: null,
-    custom: null,
-    sunset: null,
-    dinner: null,
-    lunch: null,
-  },
+  currentDateSchedule: [],
   ScheduleDataRaw: [],
   date: istToday(),
   isPopOverDateOpened: false,
-  isChangedUpdated: resetUpdates,
-  upComingSchedules: {
-    breakfast: [],
-    custom: [],
-    sunset: [],
-    dinner: [],
-    lunch: [],
-  },
-  updatedDateSchedule: {
-    breakfast: {
-      packageId: undefined,
-      startMinutes: undefined,
-      endMinutes: undefined,
-      scheduleTime: "BREAKFAST",
-    },
-    custom: {
-      packageId: undefined,
-      startMinutes: undefined,
-      endMinutes: undefined,
-      scheduleTime: "CUSTOM",
-    },
-    sunset: {
-      packageId: undefined,
-      startMinutes: undefined,
-      endMinutes: undefined,
-      scheduleTime: "SUNSET",
-    },
-    dinner: {
-      packageId: undefined,
-      startMinutes: undefined,
-      endMinutes: undefined,
-      scheduleTime: "DINNER",
-    },
-    lunch: {
-      packageId: undefined,
-      startMinutes: undefined,
-      endMinutes: undefined,
-      scheduleTime: "LUNCH",
-    },
-  },
+  isChangedUpdated: false,
+  upComingSchedules: [],
+  draftScheduleId: null,
+  updatedDateSchedule: { ...emptyScheduleDraft },
 };

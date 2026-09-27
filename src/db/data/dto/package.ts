@@ -19,11 +19,23 @@ import {
   isPackageStatusLunch,
   isPackageStatusSunSet,
 } from "@/lib/validators/Package";
-import { $Enums } from "@prisma/client";
+import { $Enums, Prisma } from "@prisma/client";
 import assert from "assert";
 import { error } from "console";
 import { revalidateTag, unstable_cache } from "next/cache";
 import { afterEach } from "node:test";
+
+/**
+ * Excludes the enquiry-only CUSTOM package from public reads.
+ *
+ * These reads used to drop every CUSTOM package outright, which is how a
+ * special-event package created as CUSTOM ("New Year Night Ride") vanished from
+ * the site with no error anywhere. The rule is the package's setting now — see
+ * `isEnquiryOnlyCustomPackage` in @/lib/validators/Package, which this mirrors.
+ */
+export const notEnquiryOnlyCustom = {
+  NOT: { packageCategory: "CUSTOM", isBookableOnline: false },
+} satisfies Prisma.PackageWhereInput;
 
 export async function getPackageNavigation(): Promise<
   TPackageNavigation[] | null
@@ -36,9 +48,7 @@ export async function getPackageNavigation(): Promise<
         id: true,
       },
       where: {
-        packageCategory: {
-          notIn: ["CUSTOM"],
-        },
+        ...notEnquiryOnlyCustom,
         isVisible: true,
       },
     });
@@ -67,6 +77,7 @@ export async function getPackageByIdWithStatusAndCount(id: string) {
         // answer in one place.
         startMinutesIst: true,
         duration: true,
+        isBookableOnline: true,
       },
     });
     if (!data) return null;
@@ -123,7 +134,7 @@ export async function getPackageById({ slug }: { slug: string }) {
     const data = await db.package.findUnique({
       where: {
         slug,
-        packageCategory: { not: "CUSTOM" },
+        ...notEnquiryOnlyCustom,
       },
       select: {
         id: true,
@@ -178,13 +189,13 @@ export async function getPackageSearchItems() {
   try {
     const data = await db.package.findMany({
       /**
-       * CUSTOM is excluded to match every other public read — the nav
-       * (`getPackageNavigation`), the package page (`getPackageById`) and its
-       * `generateStaticParams` all drop it. /search was the one surface that
-       * did not, so "Custom Packages" appeared as a bookable card whose "View
-       * package" link resolved to "Package not found!".
+       * The enquiry-only custom package is excluded to match every other public
+       * read — the nav (`getPackageNavigation`), the package page
+       * (`getPackageById`) and its `generateStaticParams` all drop it. /search
+       * was once the one surface that did not, so "Custom Packages" appeared as
+       * a bookable card whose "View package" link resolved to "Package not found!".
        */
-      where: { isVisible: true, packageCategory: { not: "CUSTOM" } },
+      where: { isVisible: true, ...notEnquiryOnlyCustom },
       select: {
         id: true,
         title: true,
@@ -253,6 +264,8 @@ export type PackageSelect = {
   packageCategory: $Enums.PACKAGE_CATEGORY;
   /** Departure as minutes from IST midnight; null until backfilled. */
   startMinutesIst: number | null;
+  /** Decides, with the category, whether its sailings are private. */
+  isBookableOnline: boolean;
 };
 
 export const getOrganizedPackages = unstable_cache(
@@ -267,6 +280,7 @@ export const getOrganizedPackages = unstable_cache(
           packageCategory: true,
           duration: true,
           startMinutesIst: true,
+          isBookableOnline: true,
           // The booking countdown derives the departure instant per selected
           // date from this. It previously read `fromTime`, which this select
           // never included — so the badge silently had no departure to count
@@ -353,8 +367,12 @@ export async function getPackageCardDetails() {
   try {
     const data = await db.package.findMany({
       where: {
-        packageType: "normal",
+        showInCarousel: true,
         isVisible: true,
+        // The card links to /package/[slug], whose `getPackageById` hides the
+        // enquiry-only CUSTOM package — without this the card would link to
+        // "Package not found!" whenever that package had a home toggle on.
+        ...notEnquiryOnlyCustom,
       },
       select: {
         id: true,
@@ -407,8 +425,12 @@ export async function getNormalPackageCard() {
   try {
     const data = await db.package.findMany({
       where: {
-        packageType: "normal",
+        showInCarousel: true,
         isVisible: true,
+        // The card links to /package/[slug], whose `getPackageById` hides the
+        // enquiry-only CUSTOM package — without this the card would link to
+        // "Package not found!" whenever that package had a home toggle on.
+        ...notEnquiryOnlyCustom,
       },
       select: {
         id: true,
@@ -456,8 +478,12 @@ export async function getSpecialPackageCard() {
   try {
     const data = await db.package.findMany({
       where: {
-        packageType: "special",
+        showInSpecialSection: true,
         isVisible: true,
+        // The card links to /package/[slug], whose `getPackageById` hides the
+        // enquiry-only CUSTOM package — without this the card would link to
+        // "Package not found!" whenever that package had a home toggle on.
+        ...notEnquiryOnlyCustom,
       },
 
       select: {
@@ -515,15 +541,23 @@ export async function findPackageByIdExcludingCustomAndExclusive(
     const packageFound = await db.package.findFirst({
       where: {
         id: packageId,
-        packageCategory: {
-          notIn: ["CUSTOM", "EXCLUSIVE"],
-        },
+        // Private sailings are never sold by seat — see
+        // `isPrivateSailingPackage`. The name predates CUSTOM becoming a
+        // configurable category; an online-bookable CUSTOM package passes.
+        packageCategory: { not: "EXCLUSIVE" },
+        ...notEnquiryOnlyCustom,
         ...(allowHidden ? {} : { isVisible: true }),
       },
     });
     return packageFound;
   } catch (error) {
-    return null;
+    // Rethrown, not `return null`. Null means "no such bookable package", and
+    // the resolver tells the customer exactly that — so a database failure
+    // (a dropped column the running Prisma client still selects, a lost
+    // connection) used to reach them as "Could not find given package" and
+    // was logged nowhere.
+    ErrorLogger(error);
+    throw error;
   }
 }
 export type TFindPackageByIdExcludingCustomAndExclusive = Exclude<
@@ -539,9 +573,11 @@ export async function getPackagesForBlog() {
   try {
     const data = await db.package.findMany({
       where: {
-        packageCategory: {
-          notIn: ["CUSTOM", "EXCLUSIVE"],
-        },
+        // Private sailings only: EXCLUSIVE and the enquiry-only CUSTOM row.
+        // This used to drop every CUSTOM package, which also hid an
+        // online-bookable special-event package (New Year) from the blog.
+        packageCategory: { not: "EXCLUSIVE" },
+        ...notEnquiryOnlyCustom,
         isVisible: true,
       },
       select: {

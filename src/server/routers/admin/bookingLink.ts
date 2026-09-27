@@ -10,7 +10,7 @@ import { bookingLinkUrl } from "@/lib/helpers/bookingLink/url";
 import { getTaxConfig } from "@/lib/helpers/getTaxConfig";
 import { getBookingConfig } from "@/lib/helpers/config/getBookingConfig";
 import { resolvePackageBookingRule } from "@/lib/config/bookingConfig.types";
-import { resolveScheduleForPackageDate } from "@/lib/helpers/resolveScheduleForPackageDate";
+import { resolveSailingForBooking } from "@/lib/helpers/resolveSailingForBooking";
 import { generateBookingLinkSchema } from "@/lib/validators/bookingLink";
 import { AdminProcedure, router } from "@/server/trpc";
 import { $Enums } from "@prisma/client";
@@ -73,7 +73,7 @@ export const bookingLink = router({
        * when the order is created, since the schedule may be edited or deleted
        * in between.
        */
-      const resolved = await resolveScheduleForPackageDate({
+      const resolved = await resolveSailingForBooking({
         packageId: schedule.packageId,
         scheduleId: schedule.id,
         selectedScheduleDate: scheduleDate,
@@ -84,7 +84,7 @@ export const bookingLink = router({
         allowHidden: true,
       });
 
-      const { packageIdExists: pkg, scheduleTime } = resolved;
+      const { packageIdExists: pkg } = resolved;
       const boundScheduleId =
         resolved.decider === "schedule.existing" ? resolved.schedule.id : null;
 
@@ -145,7 +145,6 @@ export const bookingLink = router({
       const link = await createBookingLink({
         packageId: pkg.id,
         scheduleDay: new Date(scheduleDate),
-        schedulePackage: scheduleTime,
         scheduleId: boundScheduleId,
         scheduleStartsAt: sailing.startsAt!,
         scheduleEndsAt: sailing.endsAt!,

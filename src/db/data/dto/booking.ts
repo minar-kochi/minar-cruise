@@ -1,13 +1,26 @@
 import { db } from "@/db";
 import { ChangeType } from "@/db/types/TBookingSchedule";
+import { dayKeyToDateColumn, istToday } from "@/lib/datetime";
 import { ErrorLogger } from "@/lib/helpers/PrismaErrorHandler";
+import { seatConsumingBookingWhere } from "@/lib/helpers/seatConsumption";
 
 export async function getAllBookingDataFromToday() {
   try {
     const data = await db.schedule.findMany({
       where: {
+        // "From today onwards" means the IST calendar day, because `day` IS a
+        // calendar day — `@db.Date`, stored as UTC midnight.
+        //
+        // Was `gte: new Date(Date.now())`. Prisma truncates a value bound to a
+        // date column to a bare DATE on its UTC fields, so that filter really
+        // meant "day >= the UTC calendar date". Between 18:30Z and midnight UTC
+        // — 00:00 to 05:30 IST — the UTC date still names yesterday, and this
+        // reader handed back a finished day's bookings: contact details, party
+        // sizes and payment rows for sailings that had already gone. See
+        // `getScheduleWithBookingCount` in dto/schedule/schedule.ts for the full
+        // account; the same mistake was at six sites.
         day: {
-          gte: new Date(Date.now()),
+          gte: dayKeyToDateColumn(istToday()),
         },
       },
       select: {
@@ -94,11 +107,19 @@ export async function getBookedDetails(bookingId: string) {
   }
 }
 
+/**
+ * Seats currently held on a schedule.
+ *
+ * Since 2026-08-decouple-slots this is NOT "count every booking row": a row can
+ * now exist before it is paid. The filter comes from `seatConsumingBookingWhere`
+ * so this and the payment-time FOR UPDATE guard cannot drift.
+ */
 export const totalBookedSeats = async (scheduleId: string) => {
   try {
     const unformattedCount = await db.booking.findMany({
       where: {
         scheduleId,
+        ...seatConsumingBookingWhere(),
       },
       select: {
         numOfAdults: true,
@@ -186,13 +207,24 @@ export async function getUserBookingDetails(BookingId: string) {
               duration: true,
               startMinutesIst: true,
               packageCategory: true,
-              packageType: true,
             },
           },
         },
       },
       // direct children
       id: true,
+      /**
+       * The /success page polls this until the webhook confirms the booking.
+       *
+       * Load-bearing since 2026-08-decouple-slots: the row now EXISTS from the
+       * moment the Razorpay order is created, as a RESERVED hold. Before that,
+       * "a row came back" and "the payment landed" were the same event, and the
+       * page stopped polling on the first row it saw. Without this field it
+       * would stop on the reservation and render a ticket for an unpaid
+       * booking — or, since `ticket.ts` refuses one with no Payments row,
+       * render nothing at all.
+       */
+      status: true,
       numOfAdults: true,
       numOfBaby: true,
       numOfChildren: true,

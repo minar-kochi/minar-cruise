@@ -46,7 +46,6 @@ export default function PackageDetailsForm({
       id: packageId,
       title: "",
       description: "",
-      packageType: "normal",
       adultPrice: 0,
       childPrice: 0,
       duration: 120,
@@ -65,7 +64,6 @@ export default function PackageDetailsForm({
       id: data.id,
       title: data.title,
       description: data.description,
-      packageType: data.packageType,
       // Stored in paise, edited in rupees.
       adultPrice: formatPrice(data.adultPrice),
       childPrice: formatPrice(data.childPrice),
@@ -244,26 +242,6 @@ export default function PackageDetailsForm({
                 {errors.duration?.message}
               </p>
             </div>
-          </div>
-
-          <div>
-            <Label htmlFor="packageType">Package type</Label>
-            <Input
-              id="packageType"
-              className="mt-1.5"
-              {...register("packageType")}
-            />
-            <p className="mt-1 text-xs text-muted-foreground">
-              Only packages of type <code>normal</code> appear in the home
-              carousel.
-            </p>
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.packageType,
-              })}
-            >
-              {errors.packageType?.message}
-            </p>
           </div>
 
           <Button type="submit" disabled={isPending} className="w-full">

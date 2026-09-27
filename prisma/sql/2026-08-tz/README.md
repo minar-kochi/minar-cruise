@@ -44,12 +44,31 @@ the audit query in `002_verify.sql`.
 | 1 | `000_preflight.sql` — read-only gates; **all must pass** | n/a |
 | 2 | `001_expand.sql` — additive columns + indexes | yes, `001_expand_down.sql` |
 | 3 | `../../scripts/backfill-schedule-instants.ts` (tsx) | yes, `SET startsAt=NULL, endsAt=NULL` |
-| 4 | `002_verify.sql` — the five invariants; **all must be 0** | n/a |
-| 5 | `003_timestamptz.sql` — the type change | yes, `003_timestamptz_down.sql` |
-| 6 | `004_contract.sql` — drops + CHECKs | **NO** |
+| 4 | `002_resolve_known_typos.sql` — hand-decided `fromTime`/`toTime` fixes | no (guarded by id + exact values) |
+| 5 | **`backfill-schedule-instants.ts` AGAIN** — see below | idempotent |
+| 6 | `002_verify.sql` — the five invariants; **all must be 0** | n/a |
+| 7 | `003_timestamptz.sql` — the type change | yes, `003_timestamptz_down.sql` |
+| 8 | `004_contract.sql` — drops + CHECKs | **NO** |
 
 Between 3 and 4, resolve any row with `needsTimeReview = true` by hand — see
 `002_verify.sql`.
+
+### Step 5 is not optional
+
+The backfill derives `startsAt`/`endsAt` from the `fromTime`/`toTime` **strings**.
+Step 4 corrects those strings, but step 3 has already written instants from the
+uncorrected ones — and step 7 drops the strings, freezing the bad instants
+permanently. The backfill is idempotent, so re-running it costs a no-op pass on
+every other row and is the only thing that carries a correction through.
+
+Skipping it is not loud. It left `cmggbnj850069o90kqaibjw7y` as a 960-minute
+phantom sailing (23:00 IST → 15:00 IST the next day) that passed every invariant
+here — 960 < `MAX_SAILING_MINUTES` (1440), `endsAt > startsAt`, and `day` still
+agreed with `startsAt` in IST. It was found only when
+`2026-08-decouple-slots/006_contract.sql` stopped grandfathering overlaps and the
+phantom turned out to collide with a real sailing that day.
+`2026-08-decouple-slots/rehearse.sh` step **2b-bis** now does this and asserts the
+row comes back at 240 minutes.
 
 ## Running
 

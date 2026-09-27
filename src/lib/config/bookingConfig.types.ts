@@ -11,6 +11,11 @@ export type TBookingDefaults = {
   maxBoatSeat: number;
   defaultMinLeadTimeHours: number;
   defaultMinNewBookingCount: number;
+  /**
+   * How long a RESERVED booking holds its seats before the hold lapses.
+   * Sized against the Razorpay checkout session, not the booking lead time.
+   */
+  reservationHoldMinutes: number;
 };
 
 /**
@@ -25,15 +30,22 @@ export type TPackageBookingRule = {
   minNewBookingCount: number | null;
   /** When false the package takes enquiries rather than online bookings. */
   isBookableOnline: boolean;
+  /**
+   * When true, only admin-created sailings are bookable: the calendar offers
+   * just their dates, and no party size opens a new one. `minNewBookingCount`
+   * is then irrelevant and is resolved to `null`.
+   */
+  onlyScheduledSailings: boolean;
   /** Carried along so components needing capacity don't need a second prop. */
   maxBoatSeat: number;
 };
 
-/** The three columns a package stores. See the schema for the sentinels. */
+/** The columns a package stores. See the schema for the sentinels. */
 export type TPackageRuleColumns = {
   minLeadTimeHours: number | null;
   minNewBookingCount: number | null;
   isBookableOnline: boolean;
+  onlyScheduledSailings: boolean;
 };
 
 /**
@@ -51,13 +63,15 @@ export function resolvePackageBookingRule(
 ): TPackageBookingRule {
   return {
     minLeadTimeHours: pkg.minLeadTimeHours ?? defaults.defaultMinLeadTimeHours,
-    minNewBookingCount:
-      pkg.minNewBookingCount === null
+    minNewBookingCount: pkg.onlyScheduledSailings
+      ? null
+      : pkg.minNewBookingCount === null
         ? defaults.defaultMinNewBookingCount
         : pkg.minNewBookingCount === 0
           ? null
           : pkg.minNewBookingCount,
     isBookableOnline: pkg.isBookableOnline,
+    onlyScheduledSailings: pkg.onlyScheduledSailings,
     maxBoatSeat: defaults.maxBoatSeat,
   };
 }

@@ -125,6 +125,34 @@ export async function updateEventToFailed({
   }
 }
 
+/**
+ * Mark an authentic delivery as recorded-but-not-acted-on.
+ *
+ * Terminal, like SUCCESS: `processEvent` answers IGNORED for such a row and the
+ * route returns 200, so a redelivery never re-enters the handler.
+ *
+ * Throws rather than returning null on failure, matching `updateEventToFailed`.
+ * A silent failure here would leave the row at PROCESSING, which is the exact
+ * leak this status exists to close.
+ */
+export async function updateEventToIgnored({
+  id,
+  description,
+}: {
+  id: string;
+  description: string;
+}) {
+  try {
+    return await db.events.update({
+      where: { id },
+      data: { status: "IGNORED" as PROCESSING_STATUS, description },
+    });
+  } catch (error) {
+    ErrorLogger(error);
+    throw new Error("Failed to update event to ignored");
+  }
+}
+
 export async function UpdateFailedCount(id: string) {
   try {
     const data = await db.events.update({
@@ -136,6 +164,11 @@ export async function UpdateFailedCount(id: string) {
         FailedCount: {
           increment: 1,
         },
+        // Stamped here too: this moves the row back to PROCESSING, so it is the
+        // start of a fresh attempt and the stuck-detector in `processEvent`
+        // measures from now. Leaving it at the original insert time meant a
+        // retried event was already "stuck" the moment it was retried.
+        lastProcessingAttempt: new Date(),
       },
     });
     return data;

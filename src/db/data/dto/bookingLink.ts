@@ -1,8 +1,11 @@
 import "server-only";
 import { db } from "@/db";
+import { notEnquiryOnlyCustom } from "@/db/data/dto/package";
+import { dayKeyToDateColumn, istToday } from "@/lib/datetime";
 import { ErrorLogger } from "@/lib/helpers/PrismaErrorHandler";
 import { computeBookingLinkQuote } from "@/lib/helpers/bookingLink/quote";
 import { getBookingConfig } from "@/lib/helpers/config/getBookingConfig";
+import { seatConsumingBookingWhere } from "@/lib/helpers/seatConsumption";
 import { publicAmenitiesSelect } from "./amenities";
 import { $Enums, Prisma } from "@prisma/client";
 
@@ -14,7 +17,6 @@ const linkPackageSelect = {
   id: true,
   title: true,
   description: true,
-  packageType: true,
   packageCategory: true,
   duration: true,
   startMinutesIst: true,
@@ -143,14 +145,39 @@ export async function getSelectableSchedulesForLink({
 }) {
   const take = limit ?? 20;
 
+  // One instant for the whole page, so two rows cannot straddle expiry.
+  const now = new Date();
+
   const rows = await db.schedule.findMany({
     take: take + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     where: {
-      day: { gte: startOfToday() },
+      // A schedule stays pickable for the rest of its own IST day.
+      //
+      // This was `startOfToday()`, a local helper that did `new Date()` then
+      // `setHours(0, 0, 0, 0)` — host-local midnight. Two things hid how wrong
+      // that was. Prisma truncates a value bound to a `@db.Date` column to a
+      // bare DATE on its UTC fields, and on a server running UTC local midnight
+      // already IS that date, so the helper looked correct in every environment
+      // anyone ran it in.
+      //
+      // Off UTC it is not. Local midnight for the host's current day lands on
+      // either side of the UTC date boundary depending on the offset — at +14 it
+      // is the previous UTC date for 14 hours a day, at -3:30 for 3.5 — so the
+      // picker drifts a day and offers an admin a sailing that has already
+      // sailed, which the pay-time guards would then reject. And even on UTC it
+      // inherited the same 18:30Z-to-midnight stale-day window as the five
+      // readers in dto/schedule/schedule.ts, because host-local midnight tracks
+      // the UTC date rather than the IST one.
+      day: { gte: dayKeyToDateColumn(istToday()) },
       scheduleStatus: "AVAILABLE",
       packageId: { not: null },
-      Package: { packageCategory: { notIn: ["CUSTOM", "EXCLUSIVE"] } },
+      // Same set the booking resolver will accept — see
+      // `findPackageByIdExcludingCustomAndExclusive`.
+      Package: {
+        packageCategory: { not: "EXCLUSIVE" },
+        ...notEnquiryOnlyCustom,
+      },
     },
     orderBy: [{ day: "asc" }, { startsAt: "asc" }],
     select: {
@@ -158,13 +185,11 @@ export async function getSelectableSchedulesForLink({
       day: true,
       startsAt: true,
       endsAt: true,
-      schedulePackage: true,
       scheduleStatus: true,
       Package: {
         select: {
           id: true,
           title: true,
-          packageType: true,
           packageCategory: true,
           adultPrice: true,
           childPrice: true,
@@ -172,7 +197,16 @@ export async function getSelectableSchedulesForLink({
           startMinutesIst: true,
         },
       },
-      Booking: { select: { totalBooking: true } },
+      /**
+       * Only bookings that actually hold a seat — same rule the money paths
+       * use. Counting every row here over-reported `seatsBooked` and
+       * under-reported `seatsLeft`, so an admin picking a sailing for a payment
+       * link saw a fuller boat than the one the customer would be sold. Its
+       * sibling read, `bookingLink.ts`'s `getBookingLinkByToken`, already went
+       * through `totalBookedSeats` and was correct — the two halves of one
+       * feature disagreed.
+       */
+      Booking: { where: seatConsumingBookingWhere(now), select: { totalBooking: true } },
     },
   });
 
@@ -193,13 +227,6 @@ export async function getSelectableSchedulesForLink({
     schedules,
     nextCursor: hasMore ? schedules[schedules.length - 1]?.id : undefined,
   };
-}
-
-/** Midnight today, so a schedule stays pickable for the rest of its own day. */
-function startOfToday() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
 }
 
 export type TBookingLinkListItem = Awaited<

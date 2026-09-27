@@ -5,74 +5,44 @@ import { Dispatch, SetStateAction } from "react";
 import { $Enums } from "@prisma/client";
 import { getupComingScheduleDates } from "@/db/data/dto/schedule/schedule";
 
-export type TSelectedPackageIdsAndScheduleEnum = {
-  breakfast?: {
-    id?: string | null;
-    fromTime?: string | null;
-    toTime?: string | null;
-    scheduleTime: typeof $Enums.SCHEDULED_TIME.BREAKFAST;
-  };
-  lunch?: {
-    id?: string | null;
-    fromTime?: string | null;
-    toTime?: string | null;
-    scheduleTime: typeof $Enums.SCHEDULED_TIME.LUNCH;
-  };
-  sunset?: {
-    id?: string | null;
-    fromTime?: string | null;
-    toTime?: string | null;
-    scheduleTime: typeof $Enums.SCHEDULED_TIME.SUNSET;
-  };
-  dinner?: {
-    id?: string | null;
-    fromTime?: string | null;
-    toTime?: string | null;
-    scheduleTime: typeof $Enums.SCHEDULED_TIME.DINNER;
-  };
-  custom?: {
-    id?: string | null;
-    fromTime?: string | null;
-    toTime?: string | null;
-    scheduleTime: typeof $Enums.SCHEDULED_TIME.CUSTOM;
-  };
+/**
+ * A day used to be a RECORD of five optional slots — breakfast, lunch, sunset,
+ * dinner, custom — because `@@unique([day, schedulePackage])` made that
+ * literally the set of schedules a date could hold.
+ *
+ * 2026-08-decouple-slots removed that ceiling. A day now holds an arbitrary
+ * number of departures distinguished only by their time window, so every shape
+ * in this file that was keyed by slot is keyed by schedule id or is simply a
+ * list, ordered by `startsAt`.
+ */
+
+/** One departure (or closure) as the admin dashboard sees it. */
+export type TSailingRow = {
+  id: string;
+  day: IstDayKey;
+  startsAt: Date | null;
+  endsAt: Date | null;
+  packageId: string | null;
+  scheduleStatus: $Enums.SCHEDULE_STATUS;
+  Package: {
+    title: string;
+    startMinutesIst: number | null;
+  } | null;
 };
 
-export type TselectedPackageIdsAndScheduleMapToEnum = Record<
-  keyof TSelectedPackageIdsAndScheduleEnum,
-  $Enums.SCHEDULED_TIME
->;
-
-export const selectedPackageIdsAndScheduleMapToEnum: TselectedPackageIdsAndScheduleMapToEnum =
-  {
-    breakfast: "BREAKFAST",
-    custom: "CUSTOM",
-    sunset: "SUNSET",
-    dinner: "DINNER",
-    lunch: "LUNCH",
-  } as const;
+/** The admin's current selection on the calendar: a date, and a row within it. */
+export type TSelectedSailing = {
+  day: IstDayKey;
+  /** null while a date is chosen but no departure on it is. */
+  scheduleId: string | null;
+};
 
 export type TScheduleSelect = {
   packages: PackageSelect[];
-  type: keyof TSelectedPackageIdsAndScheduleEnum;
   selected: TScheduleDataDayReplaceString | null | undefined;
-  setSelectedDate: Dispatch<
-    SetStateAction<TSelectedPackageIdsAndScheduleEnum | null>
-  >;
+  setSelectedDate: Dispatch<SetStateAction<TSelectedSailing | null>>;
 };
 
-export type TOrganizedScheduleData = {
-  breakfast: TScheduleDataDayReplaceString | null;
-  lunch: TScheduleDataDayReplaceString | null;
-  sunset: TScheduleDataDayReplaceString | null;
-  dinner: TScheduleDataDayReplaceString | null;
-  custom: TScheduleDataDayReplaceString | null;
-};
-export type TKeyOrganizedScheduleData = keyof TOrganizedScheduleData;
-
-export type TIsScheduleChange = {
-  [K in TKeyOrganizedScheduleData]: boolean;
-};
 /**
  * What the admin has changed locally but has not saved yet.
  *
@@ -84,23 +54,18 @@ export type TIsScheduleChange = {
  * never-written `startsAt`/`endsAt` pair of Dates. Holding two representations
  * of the same fact is what let the dirty-check compare a field that nothing in
  * the app ever wrote, leaving the Update button permanently enabled.
+ *
+ * There is now ONE draft rather than five keyed by slot: the form creates a
+ * single departure at a time, and the time range is what identifies it.
  */
-type TScheduleDraft<K extends $Enums.SCHEDULED_TIME> = {
+export type TScheduleDraft = {
   packageId?: string | null;
   /** Departure, minutes from IST midnight. */
   startMinutes?: number | null;
   /** Return, minutes from IST midnight. */
   endMinutes?: number | null;
-  scheduleTime: K;
 };
 
-export type TUpdatedDateSchedulePackageId = {
-  breakfast: TScheduleDraft<typeof $Enums.SCHEDULED_TIME.BREAKFAST>;
-  lunch: TScheduleDraft<typeof $Enums.SCHEDULED_TIME.LUNCH>;
-  sunset: TScheduleDraft<typeof $Enums.SCHEDULED_TIME.SUNSET>;
-  dinner: TScheduleDraft<typeof $Enums.SCHEDULED_TIME.DINNER>;
-  custom: TScheduleDraft<typeof $Enums.SCHEDULED_TIME.CUSTOM>;
-};
 export type TRawOrganizedupComingSchedule = typeof getupComingScheduleDates;
 
 export type TOrganizedupComingSchedule = Awaited<
@@ -115,7 +80,8 @@ export type TExcludedOrganizedUpComingSchedule = Exclude<
 export type TScheduleWithBookingCountWithId = {
   id: string;
   day: string;
-  schedulePackage: string;
+  startsAt: Date | null;
+  endsAt: Date | null;
   scheduleStatus: string;
   Booking: {
     id: string;
@@ -134,7 +100,13 @@ export type TSchedulesData = {
    * now, so the union is gone.
    */
   day: Date;
-  schedulePackage: $Enums.SCHEDULED_TIME;
+  /**
+   * The departure itself. This replaces `schedulePackage` as the thing that
+   * tells one schedule on a date apart from another — which a slot name can no
+   * longer do, because a date may now carry two sailings of the same package.
+   */
+  startsAt: Date | null;
+  endsAt: Date | null;
   scheduleStatus: $Enums.SCHEDULE_STATUS;
 };
 
@@ -143,19 +115,7 @@ export type ScheduleGrouped = {
 };
 
 /** Admin store shape — keyed by IST day, like everything else in that store. */
-export type TSchedulePackageData = {
-  id: string;
-  Package: {
-    title: string;
-    startMinutesIst: number | null;
-  } | null;
-  day: IstDayKey;
-  startsAt: Date | null;
-  endsAt: Date | null;
-  packageId: string | null;
-  schedulePackage: $Enums.SCHEDULED_TIME;
-  scheduleStatus: $Enums.SCHEDULE_STATUS;
-};
+export type TSchedulePackageData = TSailingRow;
 
 export type GroupedSchedulePackageData = {
   [key: string]: TSchedulePackageData[];
@@ -180,7 +140,6 @@ export type TScheduleWithBookingCount = {
   day: IstDayKey;
   startsAt: Date | null;
   endsAt: Date | null;
-  schedulePackage: $Enums.SCHEDULED_TIME;
   scheduleStatus: $Enums.SCHEDULE_STATUS;
   Booking: number;
   Package: {

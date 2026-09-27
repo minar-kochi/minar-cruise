@@ -1,8 +1,11 @@
 import {
+  dayKeyOfDateColumn,
   dayKeyToDateColumn,
   endOfMonthKey,
   formatDayKey,
+  getBookingWindow,
   istToday,
+  isWithinBookingWindow,
   parseIstDayKey,
   startOfMonthKey,
 } from "@/lib/datetime";
@@ -10,7 +13,7 @@ import ExclusiveBookingEmailToAdmin from "@/components/services/sendExclusiveBoo
 import { db } from "@/db";
 import { ErrorLogger } from "@/lib/helpers/PrismaErrorHandler";
 import { verifyRecaptcha } from "@/lib/helpers/recaptcha";
-import { resolveScheduleForPackageDate } from "@/lib/helpers/resolveScheduleForPackageDate";
+import { resolveSailingForBooking } from "@/lib/helpers/resolveSailingForBooking";
 import { sendNodeMailerEmail } from "@/lib/helpers/resend";
 import {
   isCurrentMonthSameAsRequestedMonth,
@@ -20,17 +23,22 @@ import {
 import { exclusivePackageValidator } from "@/lib/validators/exclusivePackageContactValidator";
 import { onlineBookingFormValidator } from "@/lib/validators/onlineBookingValidator";
 import { publicProcedure, router } from "@/server/trpc";
-import { $Enums, PrismaClient, SCHEDULED_TIME } from "@prisma/client";
+import { $Enums, PrismaClient } from "@prisma/client";
 import { render } from "@react-email/components";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { bookingLink } from "./bookingLink";
-import { CreateBookingForCreateSchedule } from "./userBookingCreateScheduleTRPC";
-import { CreateBookingForExistingSchedule } from "./userBookingExistingScheduleTRPC";
+import { reserveBookingAndCreateOrder } from "./reserveBookingAndCreateOrder";
 import { getUserBookingDetails, totalBookedSeats } from "@/db/data/dto/booking";
+import { seatConsumingBookingWhere } from "@/lib/helpers/seatConsumption";
 import { cuidRegex } from "@/lib/helpers/regex";
 import { BookingCuidValidator } from "@/lib/validators/Booking";
 import { getBookingConfig } from "@/lib/helpers/config/getBookingConfig";
+import { resolvePackageBookingRule } from "@/lib/config/bookingConfig.types";
+import { isPrivateSailingPackage } from "@/lib/validators/Package";
+
+/** Whether an upcoming-sailing chip can be tapped, and if not, why. */
+export type TUpcomingSailingStatus = "open" | "full" | "blocked";
 
 type TBlockedScheduleDateArray = {
   day: Date;
@@ -74,6 +82,130 @@ export const user = router({
         });
       }
     }),
+  /**
+   * The next few bookable sailings of one package, soonest first.
+   *
+   * The calendar fetches one month at a time and opens on the current month,
+   * which is fine for a cruise that sails most days and useless for one that
+   * sails once a year: a customer on 29 September would see an entirely grey
+   * calendar for the New Year's Eve cruise and conclude it cannot be booked.
+   * This lets the calendar open on the first sailing's month and list the
+   * sailings as one-tap choices.
+   *
+   * These chips used to be filtered on `startsAt > now` and nothing else, so a
+   * sold-out sailing, one already inside its lead-time cut-off, and one on a
+   * day an admin had closed all rendered as tappable — and the customer found
+   * out only at payment. Each chip now answers the same questions the calendar
+   * and the booking path answer:
+   *
+   *   - past the cut-off → DROPPED. Same resolved rule and the same
+   *     `isWithinBookingWindow` that `reserveBookingAndCreateOrder` gates on,
+   *     against the sailing's own `startsAt`. There is nothing to show for a
+   *     sailing that can never be sold again, and dropping it in SQL keeps
+   *     `take` meaning "the next six sellable ones".
+   *   - full → kept, `status: "full"`. Same seat rule as the month query
+   *     (`seatConsumingBookingWhere` against `maxBoatSeat`), so a chip and the
+   *     calendar cannot disagree about whether a date is sold out. Kept rather
+   *     than dropped because "sold out" is information on an event cruise that
+   *     sails once a year; the client renders it disabled.
+   *   - blocked day → kept, `status: "blocked"`. Mirrors the month query, which
+   *     greys the whole day when any BLOCKED or EXCLUSIVE row sits on it.
+   *
+   * `resolveSailingForBooking` remains the authority at intent time; this only
+   * stops the page offering what the server would refuse.
+   */
+  getUpcomingSailings: publicProcedure
+    .input(z.object({ packageId: z.string() }))
+    .query(async ({ input: { packageId } }) => {
+      const pkg = await db.package.findFirst({
+        where: { id: packageId, isVisible: true },
+        select: {
+          minLeadTimeHours: true,
+          minNewBookingCount: true,
+          isBookableOnline: true,
+          onlyScheduledSailings: true,
+        },
+      });
+      if (!pkg) return [];
+
+      const cfg = await getBookingConfig();
+      const rule = resolvePackageBookingRule(pkg, cfg);
+
+      /**
+       * ONE `now` for the whole read, as in the month query: the cut-off bound
+       * and every seat hold below are judged against the same instant.
+       *
+       * The SQL bound is `isWithinBookingWindow` rearranged — closesAt > now
+       * ⟺ startsAt − lead > now ⟺ startsAt > now + lead — computed with
+       * `getBookingWindow`'s own rounding so the two cannot drift by a
+       * millisecond. The in-memory `isWithinBookingWindow` below is the
+       * canonical check; the bound only makes `take` count sellable rows.
+       */
+      const now = new Date();
+      // A departure at the epoch closes exactly `lead` ms before it, so the
+      // negated `closesAt` is the lead in ms, rounded as the gate rounds it.
+      const leadMs = -getBookingWindow({
+        departsAt: new Date(0),
+        minLeadTimeHours: rule.minLeadTimeHours,
+      }).closesAt.getTime();
+      const earliestSellable = new Date(now.getTime() + leadMs);
+
+      const rows = await db.schedule.findMany({
+        where: {
+          packageId,
+          scheduleStatus: "AVAILABLE",
+          startsAt: { gt: earliestSellable },
+        },
+        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+        take: 6,
+        select: {
+          id: true,
+          day: true,
+          startsAt: true,
+          endsAt: true,
+          Booking: {
+            where: seatConsumingBookingWhere(now),
+            select: { totalBooking: true },
+          },
+        },
+      });
+
+      const closedDays = rows.length
+        ? await db.schedule.findMany({
+            where: {
+              day: { in: rows.map((r) => r.day) },
+              scheduleStatus: { in: ["BLOCKED", "EXCLUSIVE"] },
+            },
+            select: { day: true },
+          })
+        : [];
+      const closedDayKeys = new Set(
+        closedDays.map((c) => dayKeyOfDateColumn(c.day)),
+      );
+
+      return rows.flatMap((r) => {
+        const day = dayKeyOfDateColumn(r.day);
+        if (!day || !r.startsAt || !r.endsAt) return [];
+        if (
+          !isWithinBookingWindow({
+            departsAt: r.startsAt,
+            minLeadTimeHours: rule.minLeadTimeHours,
+            now,
+          })
+        ) {
+          return [];
+        }
+        const booked = r.Booking.reduce((sum, b) => sum + b.totalBooking, 0);
+        const status: TUpcomingSailingStatus = closedDayKeys.has(day)
+          ? "blocked"
+          : booked >= rule.maxBoatSeat
+            ? "full"
+            : "open";
+        return [
+          { id: r.id, day, startsAt: r.startsAt, endsAt: r.endsAt, status },
+        ];
+      });
+    }),
   getSchedulesByPackageIdAndDate: publicProcedure
     .input(
       z.object({
@@ -90,6 +222,7 @@ export const user = router({
           select: {
             id: true,
             packageCategory: true,
+            isBookableOnline: true,
           },
         });
 
@@ -99,9 +232,8 @@ export const user = router({
             message: "Package not found!",
           });
         }
-        let packageTime = isPackageExist.packageCategory;
 
-        if (packageTime === "CUSTOM" || packageTime === "EXCLUSIVE") {
+        if (isPrivateSailingPackage(isPackageExist)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "This package Cannot booked.",
@@ -154,15 +286,30 @@ export const user = router({
               lte: dayKeyToDateColumn(endOfMonthKey(clientDayKey)),
             };
 
+        /**
+         * ONE `now` for the whole month read. Every hold in the result is
+         * judged against the same instant, so the calendar cannot report a
+         * date as full and the next date as free because the clock moved
+         * between two rows of one response.
+         */
+        const now = new Date();
+
         const data = await db.schedule.findMany({
           where: {
             day: dateRange,
             OR: [
               { packageId },
-              {
-                scheduleStatus: { in: ["BLOCKED", "EXCLUSIVE"] },
-                schedulePackage: packageTime,
-              },
+              /**
+               * Closures and exclusive charters, whatever package they belong
+               * to. This used to be narrowed by `schedulePackage: packageTime`
+               * — "only the closure for THIS package's slot blocks this
+               * package". That was already the wrong question (one boat, so any
+               * sailing blocks any other) and it is unanswerable now: a closure
+               * has no slot and no package. Overlap against the requested
+               * package's own departure window is what decides bookability, and
+               * `resolveSailingForBooking` makes that call at intent time.
+               */
+              { scheduleStatus: { in: ["BLOCKED", "EXCLUSIVE"] } },
             ],
           },
           select: {
@@ -174,8 +321,19 @@ export const user = router({
             endsAt: true,
             id: true,
             scheduleStatus: true,
-            schedulePackage: true,
+            /**
+             * Only bookings that actually hold a seat.
+             *
+             * Without this `where` the calendar counted EVERY Booking row —
+             * including a RESERVED hold whose `holdExpiresAt` had passed. Since
+             * 2026-08-decouple-slots writes a Booking row before the customer
+             * pays, one abandoned checkout on a nearly-full sailing blacked the
+             * date out here while `resolveSailingForBooking`, which does apply
+             * the rule, would have sold it. No oversell — the inverse, a
+             * phantom full boat.
+             */
             Booking: {
+              where: seatConsumingBookingWhere(now),
               select: {
                 totalBooking: true,
               },
@@ -242,18 +400,17 @@ export const user = router({
           "Failed to validate Recaptcha Please try again, or contact admin",
       });
       try {
-        const resolved = await resolveScheduleForPackageDate({
+        const resolved = await resolveSailingForBooking({
           packageId,
           scheduleId,
           selectedScheduleDate,
         });
-        const { packageIdExists, scheduleTime: scheduleTimeForPackage } =
-          resolved;
+        const { packageIdExists } = resolved;
 
         /**
          * Enquiry-only packages take no money through the public form.
          *
-         * Checked here rather than inside `resolveScheduleForPackageDate`,
+         * Checked here rather than inside `resolveSailingForBooking`,
          * which is shared with admin booking-link generation and redemption —
          * those must keep working after a package is switched to enquiry-only,
          * since the admin has already agreed the sale. This procedure is the
@@ -270,31 +427,20 @@ export const user = router({
           });
         }
 
-        switch (resolved.decider) {
-          // No schedule found.
-          case "schedule.create": {
-            // add schedule create event
-            return await CreateBookingForCreateSchedule({
-              input,
-              packageIdExists,
-              scheduleTime: scheduleTimeForPackage,
-            });
-          }
-          case "schedule.existing": {
-            // add schedule Existing event here
-            return await CreateBookingForExistingSchedule({
-              input,
-              packageIdExists,
-              schedule: resolved.schedule,
-            });
-          }
-          default: {
-            throw new TRPCError({
-              code: "NOT_IMPLEMENTED",
-              message: "Cat and Mouse ;)",
-            });
-          }
-        }
+        /**
+         * One call for both deciders.
+         *
+         * These were two 260-line functions — CreateBookingForCreateSchedule
+         * and CreateBookingForExistingSchedule — differing mainly in whether a
+         * Schedule row existed yet. That split is why the lead-time gate lived
+         * on one path and not the other for as long as it did: the same
+         * customer, package and minute was refused when the date had no row and
+         * charged when it did, and most real dates have one.
+         *
+         * It also reserves the seats before the order is created, so capacity
+         * is decided while refusing is still free.
+         */
+        return await reserveBookingAndCreateOrder({ input, resolved });
       } catch (error) {
         if (error instanceof TRPCError) {
           throw new TRPCError({ code: error.code, message: error.message });
@@ -408,17 +554,25 @@ export const user = router({
             day: true,
             id: true,
             scheduleStatus: true,
-            schedulePackage: true,
+            // The departure is what tells two sailings of one package apart on
+            // a date, so search results carry it instead of the slot name.
+            startsAt: true,
+            endsAt: true,
           },
           cursor: cursor ? { id: cursor } : undefined,
           take: limit + 1,
-          orderBy: [
-            {
-              day: "asc",
-            },
-            {
-            },
-          ],
+          /**
+           * The second term used to be an empty object — the remains of an
+           * `orderBy: { fromTime: "asc" }` removed with the legacy time columns.
+           * An empty ordering term is not a tiebreak, so rows sharing a `day`
+           * came back in whatever order Postgres chose, and this query is
+           * CURSOR-PAGINATED: an unstable order within a day can repeat or skip
+           * a schedule across page boundaries.
+           *
+           * `startsAt` is the replacement (earliest sailing first), with `id` as
+           * the final tiebreak so the ordering is total and the cursor is stable.
+           */
+          orderBy: [{ day: "asc" }, { startsAt: "asc" }, { id: "asc" }],
         });
 
         // Get unique dates in order

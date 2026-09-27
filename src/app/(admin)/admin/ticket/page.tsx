@@ -14,6 +14,8 @@ const SAMPLE_SAILING_DAY = new Date("2025-04-12T00:00:00.000Z"); // @db.Date
 const sampleTicketData: TGetUserBookingDetails = {
   createdAt: SAMPLE_BOOKED_AT,
   id: "21323332154",
+  // A ticket only exists for a paid booking, so the preview shows one.
+  status: "CONFIRMED",
   numOfAdults: 2,
   numOfBaby: 2,
   numOfChildren: 1,
@@ -40,7 +42,6 @@ const sampleTicketData: TGetUserBookingDetails = {
       childPrice: 480,
       duration: 2,
       packageCategory: "BREAKFAST",
-      packageType: "Breakfast",
       startMinutesIst: 540,
     },
   },

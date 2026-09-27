@@ -1,8 +1,13 @@
 import {
+  addDaysToKey,
+  compareDayKeys,
   dayKeyOfDateColumn,
   dayKeyToDateColumn,
+  istInstant,
+  istMinutesSchema,
   istDayKeySchema,
   istToday,
+  parseIstDayKey,
 } from "@/lib/datetime";
 import { INFINITE_QUERY_LIMIT } from "@/constants/config";
 import { db } from "@/db";
@@ -15,22 +20,27 @@ import {
   parseDateFormatYYYMMDDToNumber,
 } from "@/lib/utils";
 import {
-  EnumScheduleTime,
+  hasDistinctSailingTimes,
   ScheduleCreateSchema,
   ScheduleSchema,
   UpdatedDateScheduleSchema,
+  ScheduleClosureSchema,
+  ZERO_LENGTH_SAILING_ISSUE,
 } from "@/lib/validators/ScheduleValidtor";
-import { isStatusCustom } from "@/lib/validators/Schedules";
 import { AdminProcedure, router } from "@/server/trpc";
 import { revalidateSchedules } from "@/revalidator/site";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
-  isPackageStatusCustom,
-  isPackageStatusExclusive,
+  ShouldPackageBeAvailableForPublicToSchedule,
   ShouldStatusBeAvaiablePublicWithPackage,
 } from "@/lib/validators/Package";
-import { ErrorLogger } from "@/lib/helpers/PrismaErrorHandler";
+import {
+  ErrorLogger,
+  scheduleWriteErrorMessage,
+} from "@/lib/helpers/PrismaErrorHandler";
+import { formatScheduleConflictMessage } from "@/lib/helpers/scheduleOverlap";
+import { findOverlappingSchedule } from "@/db/data/dto/schedule/overlap";
 import {
   getAvailableSchedules,
   getBlockedScheduleDays,
@@ -54,6 +64,13 @@ import {
  * the dashboard never reached visitors. Applied as middleware rather than
  * appended to each mutation body so the next mutation added cannot forget it.
  */
+/**
+ * A whole IST day in minutes. IST observes no DST, so a day is always exactly
+ * this long — which is what lets a whole-day closure be an ordinary closure
+ * window rather than a special case.
+ */
+const MINUTES_IN_DAY = 1440;
+
 const ScheduleMutation = AdminProcedure.use(async (opts) => {
   const result = await opts.next();
   if (result.ok) {
@@ -62,29 +79,62 @@ const ScheduleMutation = AdminProcedure.use(async (opts) => {
   return result;
 });
 
+/**
+ * The widest span the bulk block/unblock procedures will act on.
+ *
+ * Matches the cap inside `dayKeyRange`, which is what `getDateRangeArray` walks.
+ * Checked here as well so an over-long range comes back as a BAD_REQUEST the
+ * admin can read: `dayKeyRange` throws a bare `RangeError`, and both call sites
+ * sit outside their procedure's try/catch, so without this it would surface as
+ * an opaque 500.
+ */
+const MAX_BLOCK_RANGE_DAYS = 366;
+
+function assertBlockRangeWithinLimit(fromDate: string, toDate: string) {
+  const from = parseIstDayKey(fromDate);
+  const to = parseIstDayKey(toDate);
+  // Already covered by the isDateValid prologue above every call site; this is
+  // just what narrows the type.
+  if (!from || !to) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Date Format is not valid YYYY-MM-DD",
+    });
+  }
+  const limit = addDaysToKey(from, MAX_BLOCK_RANGE_DAYS - 1);
+  if (compareDayKeys(to, limit) > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Date range cannot exceed ${MAX_BLOCK_RANGE_DAYS} days`,
+    });
+  }
+}
+
 export const schedule = router({
   getSchedulesByDateRange: AdminProcedure.input(
     scheduleDateRangeValidator,
   ).query(async ({ input: { fromDate, toDate, type } }) => {
-    const fromDateParser = parseDateFormatYYYMMDDToNumber(fromDate);
-    const toDateParser = parseDateFormatYYYMMDDToNumber(toDate);
-    if (!fromDateParser || !toDateParser) {
+    // parseIstDayKey + dayKeyToDateColumn, replacing the
+    // parseDateFormatYYYMMDDToNumber + isDateValid prologue that used to stand
+    // here and then handed its result to `new Date(str)`.
+    //
+    // That was correct, but only by accident, and the accident is one character
+    // wide: the ES spec parses a DATE-ONLY ISO string as UTC, so
+    // `new Date("2026-09-22")` is UTC midnight — which is exactly what a
+    // @db.Date column wants — while `new Date("2026-09-22T00:00:00")` is LOCAL
+    // midnight, which under TZ=Pacific/Kiritimati is 2026-09-21T10:00Z, a
+    // different day. No validator above can tell the two apart, because both
+    // are valid dates. See the same note at the ScheduleDate site below.
+    const fromKey = parseIstDayKey(fromDate);
+    const toKey = parseIstDayKey(toDate);
+    if (!fromKey || !toKey) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Date Format is not valid YYYY-MM-DD",
       });
     }
-    const validatedFromDate = isDateValid(fromDateParser);
-    const validatedToDate = isDateValid(toDateParser);
-
-    if (!validatedToDate || !validatedFromDate) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Requested dates is invalid",
-      });
-    }
-    const FromDate = new Date(fromDate);
-    const ToDate = new Date(toDate);
+    const FromDate = dayKeyToDateColumn(fromKey);
+    const ToDate = dayKeyToDateColumn(toKey);
 
     try {
       if (type === "scheduleWithoutBookingCount") {
@@ -159,7 +209,6 @@ export const schedule = router({
           endsAt: true,
           id: true,
           packageId: true,
-          schedulePackage: true,
           scheduleStatus: true,
           Package: {
             select: {
@@ -215,14 +264,13 @@ export const schedule = router({
   createNewSchedule: ScheduleMutation.input(
     ScheduleCreateSchema.required({
       packageId: true,
-    }),
+    }).refine(hasDistinctSailingTimes, ZERO_LENGTH_SAILING_ISSUE),
   ).mutation(
     async ({
       ctx,
       input: {
         packageId,
         ScheduleDate,
-        ScheduleTime,
         overrideStartMinutes,
         overrideEndMinutes,
       },
@@ -257,10 +305,11 @@ export const schedule = router({
         // `hh:mm:A`, the category gate read the raw strings. Since that strict
         // parse rejected the unpadded "4:30:PM" the other parser accepted, an
         // afternoon time passed one gate and failed the other.
+        // One term, where there were three: the slot was derived from the
+        // category, so `isPackageStatusCustom(ScheduleTime)` only ever repeated
+        // the category test beside it.
         const needsExplicitTime =
-          isStatusCustom(ScheduleTime) ||
-          isPackageStatusExclusive(isPackageFound.packageCategory) ||
-          isPackageStatusCustom(isPackageFound.packageCategory);
+          !ShouldPackageBeAvailableForPublicToSchedule(isPackageFound);
 
         if (
           needsExplicitTime &&
@@ -268,32 +317,22 @@ export const schedule = router({
         ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `Time is Required for ${isPackageFound.packageCategory.toLocaleLowerCase()} Packages.`,
+            message: "A departure and return time are required for private sailings.",
           });
         }
 
-        const Schedule = await db.schedule.findFirst({
-          where: {
-            AND: [
-              {
-                schedulePackage: ScheduleTime,
-              },
-              {
-                day,
-              },
-            ],
-          },
-        });
-        if (Schedule?.id) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Schedule has been already set for this date.",
-          });
-        }
-        let scheduleStatus = ShouldStatusBeAvaiablePublicWithPackage({
-          packageCategory: isPackageFound.packageCategory,
-          scheduleTime: ScheduleTime,
-        });
+        /**
+         * The "(day, slot) already taken" pre-check lived here. It was the
+         * application half of `@@unique([day, schedulePackage])`, and it is
+         * exactly the rule this migration removes: a date may now carry an
+         * evening cruise at 15:30 and another at 17:30.
+         *
+         * `findOverlappingSchedule` below is the replacement, and it is
+         * strictly stronger — it catches two sailings that merely intersect,
+         * which a slot comparison never could.
+         */
+        let scheduleStatus =
+          ShouldStatusBeAvaiablePublicWithPackage(isPackageFound);
 
         // Resolve the sailing to absolute instants once, here, rather than
         // recombining (day + time string) at every read. Same helper the
@@ -307,6 +346,26 @@ export const schedule = router({
           overrideEndMinutes,
         });
 
+        // Time-interval collision. The `findFirst` above only rules out a second
+        // row in the SAME (day, slot) — it cannot see that a BREAKFAST
+        // 10:00–12:00 and a LUNCH 11:00–13:00 put the same boat in two places.
+        // `Schedule_no_overlapping_sailings` now enforces this in the database
+        // too, so this check is no longer what makes the invariant true — it is
+        // what makes the failure READABLE. The constraint alone surfaces as a
+        // raw 23P01 with no mention of which package holds the boat.
+        if (instants.startsAt && instants.endsAt) {
+          const clash = await findOverlappingSchedule({
+            startsAt: instants.startsAt,
+            endsAt: instants.endsAt,
+          });
+          if (clash) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: formatScheduleConflictMessage(clash),
+            });
+          }
+        }
+
         const createdSchedule = await db.schedule.create({
           data: {
             day,
@@ -314,45 +373,69 @@ export const schedule = router({
             startsAt: instants.startsAt,
             endsAt: instants.endsAt,
             isTimeOverridden: instants.isTimeOverridden,
-            schedulePackage: ScheduleTime,
             scheduleStatus: scheduleStatus,
           },
         });
 
         return createdSchedule;
       } catch (error) {
-        if (error instanceof TRPCError) {
-          throw new TRPCError({
-            code: error.code,
-            message: error.message,
-          });
-        }
+        // Rethrown as-is rather than re-wrapped: the old re-wrap built a fresh
+        // TRPCError from the code and message, discarding the cause and stack.
+        if (error instanceof TRPCError) throw error;
+
+        // Log FIRST. This catch used to discard the underlying error entirely —
+        // which is how a CHECK-constraint rejection reached the dashboard as
+        // "Something went wrong … report to developer" with nothing in the
+        // server log for the developer to read.
+        console.error("[admin.schedule.createNewSchedule] failed", {
+          packageId,
+          ScheduleDate,
+          overrideStartMinutes,
+          overrideEndMinutes,
+        });
+        console.error(error);
+        ErrorLogger(error);
+
+        const readable = scheduleWriteErrorMessage(error);
         throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
+          code: readable ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR",
           message:
+            readable ??
             "Something went wrong, Please try again. and report to developer.",
         });
       }
     },
   ),
+  /**
+   * Edit one sailing.
+   *
+   * Keyed by `scheduleId` since 2026-08-decouple-slots. It took a `date` and
+   * found "the schedule on that day" — which was only ever a single row because
+   * `@@unique([day, schedulePackage])` capped a date at one sailing per slot and
+   * the slot came along in the same input. With two evening departures on one
+   * date, a date names a set, and `findFirst` would silently edit whichever the
+   * database returned first.
+   *
+   * The date is not an input at all now: an edit changes a sailing's package or
+   * its times, never the day it belongs to. Moving a sailing to another date is
+   * a delete and a create, which is also the only way the overlap constraint
+   * gets a say on the destination.
+   */
   updateSchedule: ScheduleMutation.input(
     UpdatedDateScheduleSchema.extend({
-      date: istDayKeySchema,
-    }),
+      scheduleId: z.string().min(1),
+    }).refine(hasDistinctSailingTimes, ZERO_LENGTH_SAILING_ISSUE),
   ).mutation(
     async ({
       ctx,
       input: {
-        date: ScheduleDate,
+        scheduleId,
         packageId,
-        scheduleTime,
         overrideStartMinutes,
         overrideEndMinutes,
       },
     }) => {
       try {
-        const day = dayKeyToDateColumn(ScheduleDate);
-
         const isPackageFound =
           await getPackageByIdWithStatusAndCount(packageId);
 
@@ -365,9 +448,7 @@ export const schedule = router({
 
         // Same single numeric gate as createNewSchedule — see the note there.
         const needsExplicitTime =
-          isStatusCustom(scheduleTime) ||
-          isPackageStatusExclusive(isPackageFound.packageCategory) ||
-          isPackageStatusCustom(isPackageFound.packageCategory);
+          !ShouldPackageBeAvailableForPublicToSchedule(isPackageFound);
 
         if (
           needsExplicitTime &&
@@ -375,20 +456,11 @@ export const schedule = router({
         ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `Time is Required for ${isPackageFound.packageCategory.toLocaleLowerCase()} Packages.`,
+            message: "A departure and return time are required for private sailings.",
           });
         }
-        const Schedule = await db.schedule.findFirst({
-          where: {
-            AND: [
-              {
-                schedulePackage: scheduleTime,
-              },
-              {
-                day,
-              },
-            ],
-          },
+        const Schedule = await db.schedule.findUnique({
+          where: { id: scheduleId },
         });
 
         if (!Schedule?.id) {
@@ -397,10 +469,8 @@ export const schedule = router({
             message: "Sorry, Schedule not found.",
           });
         }
-        let scheduleStatus = ShouldStatusBeAvaiablePublicWithPackage({
-          packageCategory: isPackageFound.packageCategory,
-          scheduleTime,
-        });
+        let scheduleStatus =
+          ShouldStatusBeAvaiablePublicWithPackage(isPackageFound);
 
         // Re-derive from the row's own day, not the input: an update may change
         // the package or the override times, and the instants must follow both.
@@ -411,6 +481,24 @@ export const schedule = router({
           overrideStartMinutes,
           overrideEndMinutes,
         });
+
+        // Re-checked even when the admin did not touch the times: an update can
+        // change the PACKAGE, and an inherited departure follows the package.
+        if (instants.startsAt && instants.endsAt) {
+          const clash = await findOverlappingSchedule({
+            startsAt: instants.startsAt,
+            endsAt: instants.endsAt,
+            // Without this the row conflicts with its own current window and
+            // every update fails.
+            excludeScheduleId: Schedule.id,
+          });
+          if (clash) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: formatScheduleConflictMessage(clash),
+            });
+          }
+        }
 
         const data = await db.schedule.update({
           where: {
@@ -427,13 +515,24 @@ export const schedule = router({
 
         return data;
       } catch (error) {
-        console.log(error);
-        if (error instanceof TRPCError) {
-          throw new TRPCError({ code: error.code, message: error.message });
-        }
+        // The guard comes BEFORE the logging now. It used to sit after a bare
+        // `console.log(error)`, so every deliberate BAD_REQUEST — "Time is
+        // Required", "Schedule not found" — was logged as if it were a crash.
+        if (error instanceof TRPCError) throw error;
+
+        console.error("[admin.schedule.updateSchedule] failed", {
+          packageId,
+          scheduleId,
+          overrideStartMinutes,
+          overrideEndMinutes,
+        });
+        console.error(error);
+        ErrorLogger(error);
+
+        const readable = scheduleWriteErrorMessage(error);
         throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Something went wrong!",
+          code: readable ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR",
+          message: readable ?? "Something went wrong!",
         });
       }
     },
@@ -444,28 +543,18 @@ export const schedule = router({
       toDate: z.string(),
     }),
   ).query(async ({ input: { fromDate, toDate } }) => {
-    const fromDateParser = parseDateFormatYYYMMDDToNumber(fromDate);
-    const toDateParser = parseDateFormatYYYMMDDToNumber(toDate);
-
-    if (!fromDateParser || !toDateParser) {
+    // See the note on getSchedulesByDateRange: a day key goes through
+    // parseIstDayKey + dayKeyToDateColumn, never `new Date(str)`.
+    const fromKey = parseIstDayKey(fromDate);
+    const toKey = parseIstDayKey(toDate);
+    if (!fromKey || !toKey) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Date Format is not valid YYYY-MM-DD",
       });
     }
-
-    const validatedFromDate = isDateValid(fromDateParser);
-    const validatedToDate = isDateValid(toDateParser);
-
-    if (!validatedToDate || !validatedFromDate) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Requested dates is invalid",
-      });
-    }
-
-    const FromDate = new Date(fromDate);
-    const ToDate = new Date(toDate);
+    const FromDate = dayKeyToDateColumn(fromKey);
+    const ToDate = dayKeyToDateColumn(toKey);
 
     try {
       // DATA FETCHING
@@ -520,36 +609,20 @@ export const schedule = router({
       toDate: z.string(),
     }),
   ).mutation(async ({ input: { fromDate, toDate } }) => {
-    const fromDateParser = parseDateFormatYYYMMDDToNumber(fromDate);
-    const toDateParser = parseDateFormatYYYMMDDToNumber(toDate);
-
-    if (!fromDateParser || !toDateParser) {
+    // See the note on getSchedulesByDateRange: a day key goes through
+    // parseIstDayKey + dayKeyToDateColumn, never `new Date(str)`.
+    const fromKey = parseIstDayKey(fromDate);
+    const toKey = parseIstDayKey(toDate);
+    if (!fromKey || !toKey) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Date Format is not valid YYYY-MM-DD",
       });
     }
+    assertBlockRangeWithinLimit(fromDate, toDate);
 
-    const validatedFromDate = isDateValid(fromDateParser);
-    const validatedToDate = isDateValid(toDateParser);
-
-    if (!validatedToDate || !validatedFromDate) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Requested dates is invalid",
-      });
-    }
-
-    const FromDate = new Date(fromDate);
-    const ToDate = new Date(toDate);
-
-    const schedulePackage: $Enums.SCHEDULED_TIME[] = [
-      "BREAKFAST",
-      "LUNCH",
-      "SUNSET",
-      "DINNER",
-      "CUSTOM",
-    ];
+    const FromDate = dayKeyToDateColumn(fromKey);
+    const ToDate = dayKeyToDateColumn(toKey);
 
     const dates = getDateRangeArray({ fromDate: FromDate, toDate: ToDate });
 
@@ -569,7 +642,15 @@ export const schedule = router({
 
     // CHECK 2 - MAking sure if all packages of each date are currently blocked
 
-    const expectedBlockedCount = dates.length * schedulePackage.length;
+    /**
+     * One closure per date, not five.
+     *
+     * Blocking a day used to mean writing a BLOCKED row for each of the five
+     * slots, so a fully-blocked date had exactly five rows and this count was
+     * `dates.length * 5`. A closure is now a single row spanning the whole IST
+     * day, which says the same thing without pretending the day has five parts.
+     */
+    const expectedBlockedCount = dates.length;
 
     const actualBlockedCount =
       await getBlockedScheduleCountForGivenDateArray(dates);
@@ -604,29 +685,22 @@ export const schedule = router({
       toDate: z.string(),
     }),
   ).mutation(async ({ input: { fromDate, toDate } }) => {
-    const fromDateParser = parseDateFormatYYYMMDDToNumber(fromDate);
-    const toDateParser = parseDateFormatYYYMMDDToNumber(toDate);
-
-    if (!fromDateParser || !toDateParser) {
+    // See the note on getSchedulesByDateRange: a day key goes through
+    // parseIstDayKey + dayKeyToDateColumn, never `new Date(str)`.
+    const fromKey = parseIstDayKey(fromDate);
+    const toKey = parseIstDayKey(toDate);
+    if (!fromKey || !toKey) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Date Format is not valid YYYY-MM-DD",
       });
     }
+    assertBlockRangeWithinLimit(fromDate, toDate);
 
-    const validatedFromDate = isDateValid(fromDateParser);
-    const validatedToDate = isDateValid(toDateParser);
-
-    if (!validatedToDate || !validatedFromDate) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Requested dates is invalid",
-      });
-    }
     // console.log("BEFORE new Date parse: ", { from: fromDate, to: toDate });
 
-    const FromDate = new Date(fromDate);
-    const ToDate = new Date(toDate);
+    const FromDate = dayKeyToDateColumn(fromKey);
+    const ToDate = dayKeyToDateColumn(toKey);
 
     // console.log("AFTER new Date parse: ", { from: FromDate, to: ToDate });
 
@@ -649,31 +723,29 @@ export const schedule = router({
     //   "to": dates[dates.length - 1],
     // });
 
-    const blockScheduleData: {
-      id?: string;
-      day: Date;
-      schedulePackage: $Enums.SCHEDULED_TIME;
-      scheduleStatus: $Enums.SCHEDULE_STATUS;
-    }[] = [];
-
-    const schedulePackage: $Enums.SCHEDULED_TIME[] = [
-      "BREAKFAST",
-      "LUNCH",
-      "SUNSET",
-      "DINNER",
-      "CUSTOM",
-    ];
-
-    // creating date for bulk update
-    dates.forEach((date) =>
-      schedulePackage.forEach((scheduleTime) => {
-        blockScheduleData.push({
-          day: new Date(date),
-          schedulePackage: scheduleTime,
-          scheduleStatus: "BLOCKED",
-        });
-      }),
-    );
+    /**
+     * One whole-day closure per date.
+     *
+     * This built five rows per date, one per slot. A closure now carries real
+     * instants and spans IST midnight to the next IST midnight — 1440 minutes,
+     * which is exactly `MAX_SAILING_MINUTES`, so the overlap scan covers it
+     * unchanged and the EXCLUDE constraint makes it genuinely block everything
+     * that day rather than merely marking five slot names.
+     */
+    const blockScheduleData = dates.flatMap((date) => {
+      const dayKey = dayKeyOfDateColumn(date);
+      const startsAt = istInstant(dayKey, 0);
+      const endsAt = istInstant(dayKey, MINUTES_IN_DAY);
+      if (!startsAt || !endsAt) return [];
+      return [
+        {
+          day: dayKeyToDateColumn(dayKey),
+          startsAt,
+          endsAt,
+          scheduleStatus: "BLOCKED" as const,
+        },
+      ];
+    });
 
     // block schedule for the given date range
     try {
@@ -694,68 +766,78 @@ export const schedule = router({
       });
     }
   }),
+  /**
+   * Close the boat for a window on a date, or for the whole date.
+   *
+   * Was `blockScheduleByDateAndStatus`, which took a slot and wrote a BLOCKED
+   * row with NO instants — a marker meaning "the LUNCH slot is shut". That
+   * could not stop anything at the database level, because a row with null
+   * instants sits outside the overlap constraint entirely; it only stopped the
+   * app from creating the one schedule that slot could have held.
+   *
+   * A closure now carries a real window and is policed by the same EXCLUDE
+   * constraint as a sailing, so nothing can be created or booked inside it.
+   * Omit both minutes to close the entire IST day.
+   */
   blockScheduleByDateAndStatus: ScheduleMutation.input(
-    z.object({
-      date: z.string(),
-      ScheduleTime: EnumScheduleTime,
-    }),
-  ).mutation(async ({ ctx, input: { ScheduleTime, date: ScheduleDate } }) => {
-    try {
-      const date = parseDateFormatYYYMMDDToNumber(ScheduleDate);
-      if (!date) {
+    ScheduleClosureSchema.refine(
+      hasDistinctSailingTimes,
+      ZERO_LENGTH_SAILING_ISSUE,
+    ),
+  ).mutation(
+    async ({ input: { ScheduleDate, overrideStartMinutes, overrideEndMinutes } }) => {
+      const wholeDay =
+        overrideStartMinutes == null && overrideEndMinutes == null;
+
+      const startsAt = istInstant(
+        ScheduleDate,
+        wholeDay ? 0 : (overrideStartMinutes ?? 0),
+      );
+      const endsAt = istInstant(
+        ScheduleDate,
+        wholeDay ? MINUTES_IN_DAY : (overrideEndMinutes ?? MINUTES_IN_DAY),
+      );
+
+      if (!startsAt || !endsAt) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Date Format is not valid YYYY-MM-DD",
+          message: "Could not read that closure time, please try again.",
         });
       }
 
-      const validatedDate = isDateValid(date);
-
-      if (!validatedDate) {
+      // Named here rather than left to the raw 23P01, which says only that
+      // something overlapped.
+      const clash = await findOverlappingSchedule({ startsAt, endsAt });
+      if (clash) {
         throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Requested date is invalid",
+          code: "CONFLICT",
+          message: formatScheduleConflictMessage(clash),
         });
       }
 
-      let SafelyParsedDate = new Date(ScheduleDate);
-
-      const Schedule = await db.schedule.findFirst({
-        where: {
-          AND: [
-            {
-              schedulePackage: ScheduleTime,
-            },
-            {
-              day: SafelyParsedDate,
-            },
-          ],
-        },
-      });
-      if (Schedule?.id) {
+      try {
+        const blockedSchedule = await db.schedule.create({
+          data: {
+            day: dayKeyToDateColumn(ScheduleDate),
+            startsAt,
+            endsAt,
+            // A closure belongs to the boat, not a package —
+            // `Schedule_closure_has_no_package` enforces it.
+            packageId: null,
+            scheduleStatus: "BLOCKED",
+          },
+        });
+        revalidateSchedules();
+        return blockedSchedule;
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
         throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "You cannot block a schedule that already set.",
+          code: "INTERNAL_SERVER_ERROR",
+          message: scheduleWriteErrorMessage(error) ?? undefined,
         });
       }
-      const blockedSchedule = await db.schedule.create({
-        data: {
-          day: SafelyParsedDate,
-          schedulePackage: ScheduleTime,
-          scheduleStatus: "BLOCKED",
-        },
-      });
-      return blockedSchedule;
-    } catch (error) {
-      if (error instanceof TRPCError) {
-        throw new TRPCError({ code: error.code, message: error.message });
-      }
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Something unexpected happened, Please try again.",
-      });
-    }
-  }),
+    },
+  ),
   unBlockScheduleById: ScheduleMutation.input(
     z.object({
       scheduleId: z.string(),

@@ -1,3 +1,4 @@
+import { formatIstRange } from "@/lib/datetime";
 import DropMenuClient from "@/app/(admin)/admin/booking/view/[scheduleId]/DropMenuContent";
 import {
   DropdownMenu,
@@ -84,13 +85,15 @@ export default async function BookingTable({
                     {formattedDate}
                   </TableCell>
                   <TableCell className=" max-sm:text-[9px] max-sm:p-0">
-                    {booking.schedule.schedulePackage}
+                    {formatIstRange(booking.schedule.startsAt, booking.schedule.endsAt)}
                   </TableCell>
+                  {/* A RESERVED hold has no Payments row yet, so nothing has
+                      been collected against it — zero is the honest figure. */}
                   <TableCell className=" max-sm:text-[9px] max-sm:p-0 max-sm:hidden">
-                    {booking.payment.advancePaid}
+                    {booking.payment?.advancePaid ?? 0}
                   </TableCell>
                   <TableCell className=" max-sm:text-[9px] max-sm:hidden">
-                    {booking.payment.totalAmount}
+                    {booking.payment?.totalAmount ?? 0}
                   </TableCell>
                   <TableCell className=" max-sm:text-[9px] max-sm:p-0">
                     {booking.user.contact}

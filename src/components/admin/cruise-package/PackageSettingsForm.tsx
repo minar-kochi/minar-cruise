@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { isPackageStatusExclusive } from "@/lib/validators/Package";
 import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
@@ -67,6 +68,9 @@ export default function PackageSettingsForm({
   const [minGuestsMode, setMinGuestsMode] = useState<MinGuestsMode>("default");
   const [minGuests, setMinGuests] = useState<string>("");
   const [isBookableOnline, setIsBookableOnline] = useState(true);
+  const [onlyScheduledSailings, setOnlyScheduledSailings] = useState(false);
+  const [showInCarousel, setShowInCarousel] = useState(false);
+  const [showInSpecialSection, setShowInSpecialSection] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +95,9 @@ export default function PackageSettingsForm({
       ),
     );
     setIsBookableOnline(data.isBookableOnline);
+    setOnlyScheduledSailings(data.onlyScheduledSailings);
+    setShowInCarousel(data.showInCarousel);
+    setShowInSpecialSection(data.showInSpecialSection);
     setIsVisible(data.isVisible);
   }, [data]);
 
@@ -116,6 +123,10 @@ export default function PackageSettingsForm({
   }
 
   const defaults = data.defaults;
+  // A whole-boat charter is never sold online, whatever the column says: the
+  // server forces it false on save, so the box is shown unticked and locked
+  // rather than offering a choice that would be silently overridden.
+  const isExclusive = isPackageStatusExclusive(data.packageCategory);
 
   function handleSave() {
     setError(null);
@@ -130,6 +141,9 @@ export default function PackageSettingsForm({
       leadTimeValue = parsed;
     }
 
+    // Kept as-is rather than cleared when the package is limited to scheduled
+    // sailings: the rule is ignored in that mode, and switching back should
+    // restore what the admin had.
     let minGuestsValue: number | null = null;
     if (minGuestsMode === "none") {
       // 0 is the sentinel for "no minimum"; null would mean "use the default".
@@ -148,6 +162,9 @@ export default function PackageSettingsForm({
       minLeadTimeHours: leadTimeValue,
       minNewBookingCount: minGuestsValue,
       isBookableOnline,
+      onlyScheduledSailings,
+      showInCarousel,
+      showInSpecialSection,
       isVisible,
     });
   }
@@ -165,6 +182,28 @@ export default function PackageSettingsForm({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          <div>
+            <Label className="text-sm font-medium">Bookable dates</Label>
+            <p className="mb-2 mt-1 text-xs text-muted-foreground">
+              Customers never choose a departure time. They book a sailing you
+              scheduled, or open a new one at this package&apos;s usual time.
+            </p>
+            <div className="space-y-2">
+              <Choice
+                name="bookableDates"
+                label="Any date — a large enough party can open a new sailing"
+                checked={!onlyScheduledSailings}
+                onSelect={() => setOnlyScheduledSailings(false)}
+              />
+              <Choice
+                name="bookableDates"
+                label="Only the sailings I schedule — for events like New Year's Eve"
+                checked={onlyScheduledSailings}
+                onSelect={() => setOnlyScheduledSailings(true)}
+              />
+            </div>
+          </div>
+
           <div>
             <Label className="text-sm font-medium">Booking closes</Label>
             <p className="mb-2 mt-1 text-xs text-muted-foreground">
@@ -203,10 +242,16 @@ export default function PackageSettingsForm({
           <div>
             <Label className="text-sm font-medium">Minimum guests</Label>
             <p className="mb-2 mt-1 text-xs text-muted-foreground">
-              Only applies when a customer opens a brand-new sailing on a date
-              with no schedule yet.
+              {onlyScheduledSailings
+                ? "Not used: customers can only book the sailings you schedule, so nobody opens a new one."
+                : "Only applies when a customer opens a brand-new sailing on a date with no schedule yet. The sailing runs at this package's usual time."}
             </p>
-            <div className="space-y-2">
+            <div
+              className={cn("space-y-2", {
+                "pointer-events-none opacity-50": onlyScheduledSailings,
+              })}
+              aria-disabled={onlyScheduledSailings}
+            >
               <Choice
                 name="minGuests"
                 label={`Use default (${defaults.defaultMinNewBookingCount} guests)`}
@@ -266,8 +311,47 @@ export default function PackageSettingsForm({
 
           <div className="flex items-start gap-3 rounded-lg border p-4">
             <Checkbox
+              id="showInCarousel"
+              checked={showInCarousel}
+              disabled={!isVisible}
+              onCheckedChange={(checked) => setShowInCarousel(checked === true)}
+            />
+            <div>
+              <Label htmlFor="showInCarousel" className="font-normal">
+                Show in the package carousel
+              </Label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The carousel on the home page and on every package page, plus
+                the home page&apos;s main package grid.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-lg border p-4">
+            <Checkbox
+              id="showInSpecialSection"
+              checked={showInSpecialSection}
+              disabled={!isVisible}
+              onCheckedChange={(checked) =>
+                setShowInSpecialSection(checked === true)
+              }
+            />
+            <div>
+              <Label htmlFor="showInSpecialSection" className="font-normal">
+                Show in Special Cruises
+              </Label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The home page&apos;s Special Cruises section. Both can be on.
+                Neither has any effect while the package is hidden.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-lg border p-4">
+            <Checkbox
               id="isBookableOnline"
-              checked={isBookableOnline}
+              checked={isExclusive ? false : isBookableOnline}
+              disabled={isExclusive}
               onCheckedChange={(checked) =>
                 setIsBookableOnline(checked === true)
               }
@@ -277,8 +361,9 @@ export default function PackageSettingsForm({
                 Bookable online
               </Label>
               <p className="mt-1 text-xs text-muted-foreground">
-                Unticking keeps the package listed but stops online booking —
-                use it for enquiry-only cruises.
+                {isExclusive
+                  ? "Exclusive packages are whole-boat charters arranged directly, so they are never bookable online."
+                  : "Unticking keeps the package listed but stops online booking — use it for enquiry-only cruises. Upcoming sailings already scheduled for it switch with it."}
               </p>
             </div>
           </div>

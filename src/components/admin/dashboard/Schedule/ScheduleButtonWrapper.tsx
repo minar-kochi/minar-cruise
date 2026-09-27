@@ -1,49 +1,57 @@
-// import { TIsScheduleChange } from "@/Types/Schedule/ScheduleSelect";
-// import { TScheduleSelector } from "@/Types/type";
 import React from "react";
 import ScheduleAddButton from "./ScheduleAddButton";
 import ScheduleUpdateButton from "./ScheduleUpdateButton";
-// import { TScheduleSelector } from "../../../../Types/type";
-import { TScheduleSelector } from "@/Types/type";
 import { useAppSelector } from "@/hooks/adminStore/reducer";
-import { Button } from "@/components/ui/button";
 import ScheduleBlockButton from "./ScheduleBlockButton";
 import ScheduleUnblockButton from "./ScheduleUnblockButton";
 import ScheduleDeleteButton from "./ScheduleDeleteButton";
 import { Input } from "@/components/ui/input";
-import { CapitalizeFirstLetterOfWord } from "@/lib/utils";
+import type { TSailingProps } from "./ScheduleSelector";
 
-export default function ScheduleButtonWrapper({ type }: TScheduleSelector) {
-  const data = useAppSelector((state) => state.schedule.currentDateSchedule);
+/**
+ * The actions available on one card.
+ *
+ * The branch used to be "does this slot hold a schedule?", answered by probing a
+ * record of five optional entries. It is now "is this card a saved sailing, or
+ * the composer?", which `scheduleId === null` answers directly.
+ */
+export default function ScheduleButtonWrapper({
+  scheduleId,
+  label,
+}: TSailingProps & { label: string }) {
+  const sailing = useAppSelector((state) =>
+    state.schedule.currentDateSchedule.find((row) => row.id === scheduleId),
+  );
 
-  return !data[type]?.id ? (
-    <>
-      <div className="my-2">
-        <ScheduleAddButton type={type} />
-      </div>
-      <div className="">
-        <ScheduleBlockButton type={type} />
-      </div>
-    </>
-  ) : (
-    <>
-      <div className="my-2">
-        {data[type]?.scheduleStatus === "BLOCKED" ? (
-          <>
-            <Input
-              placeholder={`${CapitalizeFirstLetterOfWord(type)} is blocked`}
-              disabled
-              className="my-1"
-            />
-            <ScheduleUnblockButton scheduleId={data[type].id} type={type} />
-          </>
-        ) : (
-          <>
-            <ScheduleUpdateButton type={type} />
-            <ScheduleDeleteButton type={type} />
-          </>
-        )}
-      </div>
-    </>
+  if (!sailing) {
+    return (
+      <>
+        <div className="my-2">
+          <ScheduleAddButton />
+        </div>
+        <div className="">
+          {/* Closing a window reuses the composer's time inputs: a closure is a
+              time range on this date with no package, so the admin describes it
+              exactly the way a departure is described. */}
+          <ScheduleBlockButton />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div className="my-2">
+      {sailing.scheduleStatus === "BLOCKED" ? (
+        <>
+          <Input placeholder={label} disabled className="my-1" />
+          <ScheduleUnblockButton scheduleId={sailing.id} label={label} />
+        </>
+      ) : (
+        <>
+          <ScheduleUpdateButton scheduleId={sailing.id} label={label} />
+          <ScheduleDeleteButton scheduleId={sailing.id} label={label} />
+        </>
+      )}
+    </div>
   );
 }

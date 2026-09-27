@@ -10,10 +10,9 @@ import {
   DialogClose,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { formatDayKey, parseIstDayKey } from "@/lib/datetime";
+import { formatDayKey } from "@/lib/datetime";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
-import { TScheduleSelector } from "@/Types/type";
 import { SelectPackageById } from "@/lib/features/Package/selector";
 import { ShouldPackageBeAvailableForPublicToSchedule } from "@/lib/validators/Package";
 import { trpc } from "@/app/_trpc/client";
@@ -21,27 +20,29 @@ import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
 import { setSyncDatabaseUpdatesScheduleCreation } from "@/lib/features/schedule/ScheduleSlice";
 import {
+  DefaultMergedSchedule,
   isScheduleInputsChanged,
   scheduleTimeDraft,
 } from "@/lib/features/schedule/selector";
-export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
+import type { TSailingProps } from "./ScheduleSelector";
+
+export default function ScheduleUpdateButton({
+  scheduleId,
+  label,
+}: TSailingProps & { label: string }) {
   const [isOpen, setIsOpen] = useState(false);
   const date = useAppSelector((state) => state.schedule.date);
 
-  const updatedScheduleDatas = useAppSelector(
-    (state) => state.schedule.updatedDateSchedule,
+  const merged = useAppSelector((state) =>
+    DefaultMergedSchedule(state, scheduleId),
   );
 
   const isScheduleChanged = useAppSelector((state) =>
-    isScheduleInputsChanged(state, type),
+    isScheduleInputsChanged(state, scheduleId),
   );
-  const timer = useAppSelector((state) => scheduleTimeDraft(state, type));
+  const timer = useAppSelector((state) => scheduleTimeDraft(state, scheduleId));
   const PackageDetails = useAppSelector((state) =>
-    SelectPackageById(
-      state,
-      updatedScheduleDatas[type]?.packageId ?? undefined,
-      type,
-    ),
+    SelectPackageById(state, merged.packageId),
   );
   const { invalidate } = trpc.useUtils().admin.schedule.getSchedulesByDateOrNow;
 
@@ -52,8 +53,11 @@ export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
   const { mutate: updateSchedule } =
     trpc.admin.schedule.updateSchedule.useMutation({
       async onMutate(variables) {
+        // The date comes from the store rather than the input: an update names
+        // the schedule by id now, and the row's date is not something an update
+        // can move.
         toast.loading(
-          `Updating Schedule at ${formatDayKey(parseIstDayKey(variables.date), "dayOrdinalMonth")}`,
+          `Updating Schedule at ${formatDayKey(date, "dayOrdinalMonth")}`,
           { duration: 3000 },
         );
         setIsOpen(false);
@@ -65,7 +69,7 @@ export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
         });
         const keyed = convertScheduleDataDateToDateString(data);
         await invalidate({ ScheduleDate: keyed.day });
-        dispatch(setSyncDatabaseUpdatesScheduleCreation(keyed, type));
+        dispatch(setSyncDatabaseUpdatesScheduleCreation(keyed));
       },
       onError(error, variables, context) {
         toast.dismiss();
@@ -77,21 +81,14 @@ export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
     });
 
   async function handleScheduleUpdate() {
-    let updatedScheduleData = updatedScheduleDatas[type] ?? null;
-
-    if (!updatedScheduleData) {
+    if (!scheduleId) {
       toast.error(
         "There aren't any changes detected. sorry, Please try again.",
       );
       return;
     }
-    if (!updatedScheduleData.packageId) {
+    if (!merged.packageId) {
       toast.error("Please select a package to update.");
-      return;
-    }
-
-    if (!updatedScheduleData.scheduleTime || !date) {
-      toast.error("There was an error while reading date.");
       return;
     }
 
@@ -107,15 +104,12 @@ export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
     // need explicit times, so those resend the saved value rather than null.
     const needsExplicitTime =
       !!PackageDetails?.packageCategory &&
-      !ShouldPackageBeAvailableForPublicToSchedule(
-        PackageDetails.packageCategory,
-      );
+      !ShouldPackageBeAvailableForPublicToSchedule(PackageDetails);
     const sendOverride = needsExplicitTime || timer.source === "draft";
 
     updateSchedule({
-      date,
-      scheduleTime: updatedScheduleData.scheduleTime,
-      packageId: updatedScheduleData.packageId,
+      scheduleId,
+      packageId: merged.packageId,
       overrideStartMinutes: sendOverride ? timer.startMinutes : null,
       overrideEndMinutes: sendOverride ? timer.endMinutes : null,
     });
@@ -135,13 +129,14 @@ export default function ScheduleUpdateButton({ type }: TScheduleSelector) {
         })}
       >
         <RefreshCw className="h-4 w-4" />
-        <p>Update {type}</p>
+        <p>Update departure</p>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Change Schedule</DialogTitle>
           <DialogDescription>
-            Please make sure that you have already changed all the bookings at{" "}
+            Please make sure that you have already changed all the bookings on{" "}
+            <span className="text-green-500">{label}</span> at{" "}
             <span className="text-green-500">{formatDayKey(date, "date")}</span>{" "}
             incase of you are changing packages.
           </DialogDescription>

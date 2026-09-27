@@ -1,5 +1,5 @@
 import { ClientRootState } from "@/lib/store/clientStore";
-import { isStatusSunset } from "@/lib/validators/Schedules";
+import { isSunset } from "@/lib/validators/Package";
 import { createSelector } from "@reduxjs/toolkit";
 
 export const SelectedPackages = (state: ClientRootState) =>
@@ -34,6 +34,6 @@ export const getPackageById = createSelector(
 );
 
 export const getSunsetPackage = createSelector([packages], (packages) => {
-  let sunset = packages?.find((item) => isStatusSunset(item.packageCategory));
+  let sunset = packages?.find((item) => isSunset(item.packageCategory));
   return sunset;
 });

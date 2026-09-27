@@ -8,7 +8,13 @@ export type OrderPaidEventErrorCode =
   | "FAILED_CREATING_SCHEDULE_TIME"
   | "UNKNOWN_NOTES_EVENT"
   | "SCHEDULE_PACKAGE_CONFLICTS"
-  | "FAILED_TO_PROCESS_ORDER";
+  | "FAILED_TO_PROCESS_ORDER"
+  // Added by 2026-08-decouple-slots, when notes stopped carrying the booking
+  // and started merely naming it. All three are claims the payload made that
+  // the database contradicted.
+  | "BOOKING_NOT_FOUND"
+  | "ORDER_BOOKING_MISMATCH"
+  | "LEGACY_NOTES_UNRESOLVABLE";
 
 export class OrderPaidEventError extends Error {
   readonly code: OrderPaidEventErrorCode;

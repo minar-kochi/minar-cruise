@@ -33,13 +33,7 @@ export default async function InitialStateDispatcher({
 
   const initialSchedule =
     schedules && schedules.map(convertScheduleDataDateToDateString);
-  let upComingSchedule: TgetupComingScheduleDates = data ?? {
-    breakfast: [],
-    custom: [],
-    sunset: [],
-    dinner: [],
-    lunch: [],
-  };
+  let upComingSchedule: TgetupComingScheduleDates = data ?? [];
   return (
     <StoreProvider
       Packages={packages}

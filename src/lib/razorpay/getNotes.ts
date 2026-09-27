@@ -1,46 +1,22 @@
-import {
-  TRazorPayEventsCreateSchedule,
-  TRazorPayEventsExistingSchedule,
-} from "@/Types/razorpay/type";
+import { NOTES_VERSION, TRazorpayNotesV2 } from "@/Types/razorpay/type";
 import { isProduction } from "../utils";
-export function getNotes(
-  data: TRazorPayEventsExistingSchedule | TRazorPayEventsCreateSchedule,
-): TRazorPayEventsExistingSchedule | TRazorPayEventsCreateSchedule {
-  if (data.eventType === "schedule.create") {
-    return {
-      Mode: isProduction,
-      eventType: "schedule.create",
-      packageId: data.packageId,
-      date: data.date,
-      ScheduleTime: data.ScheduleTime,
-      packageTitle: data.packageTitle,
-      userId: data.userId,
-      name: data.name,
-      email: data.email,
-      adultCount: data.adultCount,
-      childCount: data.childCount,
-      babyCount: data.babyCount,
-      bookingId: data.bookingId,
-      // Spread conditionally: an explicit `undefined` would still occupy one of
-      // Razorpay's 15 note slots, and the public flows must stay as they were.
-      ...(data.bookingLinkId ? { bookingLinkId: data.bookingLinkId } : {}),
-    };
-  }
 
+/**
+ * The notes attached to a Razorpay order.
+ *
+ * Still the single builder, and still the only place notes are constructed —
+ * but there is almost nothing left to build. The booking row is written first
+ * and holds every detail; this just says which row.
+ *
+ * `Mode` is kept because it is what distinguishes a test-mode webhook delivery
+ * from a live one in the alert emails, and it is ours, not the customer's.
+ */
+export function getNotes(data: { bookingId: string }): TRazorpayNotesV2 & {
+  Mode?: string;
+} {
   return {
-    Mode: isProduction,
-    eventType: "schedule.existing",
-    packageId: data.packageId,
-    scheduleId: data.scheduleId,
-    packageTitle: data.packageTitle,
-    scheduledDate: data.scheduledDate,
-    userId: data.userId,
-    name: data.name,
-    email: data.email,
-    adultCount: data.adultCount,
-    childCount: data.childCount,
-    babyCount: data.babyCount,
+    v: NOTES_VERSION,
     bookingId: data.bookingId,
-    ...(data.bookingLinkId ? { bookingLinkId: data.bookingLinkId } : {}),
+    Mode: isProduction,
   };
 }

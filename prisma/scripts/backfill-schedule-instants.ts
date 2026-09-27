@@ -34,7 +34,6 @@
 import { PrismaClient } from "@prisma/client";
 import {
   dayKeyOfDateColumn,
-  formatIstMinutes,
   formatIstTime,
   istDayKeyOf,
   istInstant,
@@ -54,7 +53,6 @@ type Resolution = ScheduleInstants & {
   dayKey: string;
   klass: "inherited" | "override" | "timeless";
   crossesMidnight: boolean;
-  note?: string;
 };
 
 async function main() {
@@ -180,24 +178,12 @@ async function main() {
       instants.endsAt !== null &&
       istDayKeyOf(instants.startsAt) !== istDayKeyOf(instants.endsAt);
 
-    let note: string | undefined;
-    if (instants.needsTimeReview) {
-      const startMin =
-        overrideStartMinutes ?? pkgStart.get(s.packageId ?? "") ?? 0;
-      const rawEnd = overrideEndMinutes;
-      note =
-        rawEnd === null
-          ? "no end time derivable"
-          : `implausible: ${formatIstMinutes(startMin)} -> ${formatIstMinutes(rawEnd)} would be ${(((rawEnd + 1440 - startMin) % 1440) / 60).toFixed(1)}h`;
-    }
-
-    resolutions.push({ ...instants, id: s.id, dayKey, klass, crossesMidnight, note });
+    resolutions.push({ ...instants, id: s.id, dayKey, klass, crossesMidnight });
   }
 
   const timeless = resolutions.filter((r) => r.klass === "timeless");
   const overrides = resolutions.filter((r) => r.klass === "override");
   const inherited = resolutions.filter((r) => r.klass === "inherited");
-  const flagged = resolutions.filter((r) => r.needsTimeReview);
   const crossing = resolutions.filter((r) => r.crossesMidnight);
 
   console.log(`\nSchedules: ${schedules.length}`);
@@ -205,21 +191,18 @@ async function main() {
   console.log(`  explicit override      : ${overrides.length}`);
   console.log(`  timeless (BLOCKED)     : ${timeless.length}  -> instants stay NULL`);
   console.log(`  crossing midnight      : ${crossing.length}`);
-  console.log(`  FLAGGED for review     : ${flagged.length}`);
 
+  // No "flagged for review" bucket any more. `deriveScheduleInstants` used to
+  // refuse a return that preceded its departure by more than MAX_CRUISE_MINUTES
+  // and hand back `endsAt: null` for a human to resolve; that ceiling is gone
+  // and any such pair is now simply the next IST day. Rows this script would
+  // once have flagged land in `crossing` below, where they are printed anyway.
   if (crossing.length) {
     console.log(`\n  Midnight crossings (endsAt rolls to the next IST day):`);
     for (const r of crossing) {
       console.log(
         `    ${r.dayKey}  ${formatIstTime(r.startsAt)} -> ${formatIstTime(r.endsAt)} (+1)`,
       );
-    }
-  }
-
-  if (flagged.length) {
-    console.log(`\n  Flagged — NOT given an end time, needs a human:`);
-    for (const r of flagged) {
-      console.log(`    ${r.dayKey}  ${r.id}  ${r.note}`);
     }
   }
 
@@ -253,7 +236,7 @@ async function main() {
         UPDATE "Schedule"
         SET "startsAt" = ${r.startsAt}, "endsAt" = ${r.endsAt},
             "isTimeOverridden" = ${r.isTimeOverridden},
-            "needsTimeReview" = ${r.needsTimeReview}
+            "needsTimeReview" = false
         WHERE id = ${r.id}`;
     }
   });

@@ -17,11 +17,21 @@ export default function PackageCardViewer({
   item,
   schedules,
 }: TPackageSelectCard) {
+  /**
+   * A search result is ONE sailing, not a date, so the link carries its id.
+   * With `?selectedDate=` alone the package page resolved the date to its
+   * earliest sailing, and a customer who clicked the 17:30 result landed on
+   * the 09:00 one.
+   */
+  const packageHref = `/package/${item.slug}?selectedDate=${encodeURIComponent(
+    dayKeyOfDateColumn(schedules.day),
+  )}&scheduleId=${encodeURIComponent(schedules.id)}`;
+
   return (
     <div className="my-1 relative">
       <div className="flex relative flex-col md:flex-row gap-2 md:gap-4 md:px-4 md:py-4  py-2 px-2 rounded-[25px] bg-white hover:bg-muted-foreground/5 border-muted-foreground/40   shadow-md">
         <Link
-          href={`/package/${item.slug}?selectedDate=${encodeURIComponent(dayKeyOfDateColumn(schedules.day))}`}
+          href={packageHref}
           className=""
         >
           <Image
@@ -38,7 +48,7 @@ export default function PackageCardViewer({
               {item.title}
             </h1>
             <Link
-              href={`/package/${item.slug}?selectedDate=${encodeURIComponent(dayKeyOfDateColumn(schedules.day))}`}
+              href={packageHref}
               className="hidden md:flex bg-none hover:bg-none md:pr-6 text-sm hover:underline"
             >
               View package

@@ -1,82 +1,42 @@
-import {
-  TOrganizedScheduleData,
-  TSelectedPackageIdsAndScheduleEnum,
-} from "@/Types/Schedule/ScheduleSelect";
 import { TScheduleDataDayReplaceString } from "@/Types/type";
-import {
-  isStatusBreakfast,
-  isStatusDinner,
-  isStatusLunch,
-  isStatusSunset,
-} from "../validators/Schedules";
-import { randomUUID } from "crypto";
-import { Schedule } from "@prisma/client";
-import { TExcludedOrganizedPackageData } from "@/Types/packages/package";
 import { IstDayKey, dayKeyOfDateColumn } from "@/lib/datetime";
 
-export function organizeScheduleData({
-  data,
-}: {
-  data: TScheduleDataDayReplaceString[];
-}): TOrganizedScheduleData {
-  let organizedData: TOrganizedScheduleData = {
-    breakfast: null,
-    lunch: null,
-    sunset: null,
-    dinner: null,
-    custom: null,
-  };
+/**
+ * `organizeScheduleData` and `placeOrganizedDataIntoPackageIdAndScheduleTime`
+ * lived here until 2026-08-decouple-slots.
+ *
+ * They bucketed a day's schedules into five named fields — breakfast, lunch,
+ * sunset, dinner, custom — which was a faithful model only because
+ * `@@unique([day, schedulePackage])` made five the maximum a date could hold.
+ * A day now holds any number of departures, so a fixed record cannot represent
+ * one and the ordered list below replaces both.
+ *
+ * Worth recording, because it is the failure mode the slot grid invited:
+ * `placeOrganizedDataIntoPackageIdAndScheduleTime` populated its `sunset` entry
+ * from `OrgData.dinner?.packageId`. Five near-identical branches differing only
+ * by a name is exactly where that hides, and nothing caught it because the two
+ * were usually the same package anyway.
+ */
 
-  for (const Schedules of data) {
-    if (!Schedules.id) continue;
-
-    if (isStatusBreakfast(Schedules.schedulePackage)) {
-      organizedData.breakfast = Schedules;
-      continue;
-    }
-    if (isStatusSunset(Schedules.schedulePackage)) {
-      organizedData.sunset = Schedules;
-      continue;
-    }
-    if (isStatusDinner(Schedules.schedulePackage)) {
-      organizedData.dinner = Schedules;
-      continue;
-    }
-    if (isStatusLunch(Schedules.schedulePackage)) {
-      organizedData.lunch = Schedules;
-      continue;
-    }
-    organizedData.custom = Schedules;
-  }
-
-  return organizedData;
-}
-
-export function placeOrganizedDataIntoPackageIdAndScheduleTime(
-  OrgData: TOrganizedScheduleData,
-): TSelectedPackageIdsAndScheduleEnum {
-  return {
-    breakfast: {
-      id: OrgData.breakfast?.packageId,
-      scheduleTime: "BREAKFAST",
-    },
-    custom: {
-      id: OrgData.custom?.packageId,
-      scheduleTime: "CUSTOM",
-    },
-    sunset: {
-      id: OrgData.dinner?.packageId,
-      scheduleTime: "SUNSET",
-    },
-    dinner: {
-      id: OrgData.dinner?.packageId,
-      scheduleTime: "DINNER",
-    },
-    lunch: {
-      id: OrgData.lunch?.packageId,
-      scheduleTime: "LUNCH",
-    },
-  };
+/**
+ * A day's schedules in running order.
+ *
+ * `startsAt` is the sort key rather than `createdAt`: the list is what the admin
+ * reads as "the day's timetable", and creation order says nothing about when a
+ * boat leaves. Rows without instants sort last — they cannot exist since
+ * `Schedule_instants_present` was tightened, but ordering stays total.
+ */
+export function sortSailingsByDeparture<T extends { startsAt: Date | null; id: string }>(
+  rows: T[],
+): T[] {
+  return [...rows].sort((a, b) => {
+    if (!a.startsAt && !b.startsAt) return a.id < b.id ? -1 : 1;
+    if (!a.startsAt) return 1;
+    if (!b.startsAt) return -1;
+    const d = a.startsAt.getTime() - b.startsAt.getTime();
+    // Ties broken by id so identical requests render identically.
+    return d !== 0 ? d : a.id < b.id ? -1 : 1;
+  });
 }
 
 /**

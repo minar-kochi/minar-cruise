@@ -3,14 +3,16 @@ import { $Enums } from "@prisma/client";
 export type TBookingSchedule = {
   scheduleId: string;
   date: string;
-  schedulePackage: $Enums.SCHEDULED_TIME;
+  startsAt: Date | null;
+  endsAt: Date | null;
   bookedSeats: number;
 };
 
 export type TScheduleBooking = {
   id: string;
   day: Date;
-  schedulePackage: $Enums.SCHEDULED_TIME;
+  startsAt: Date | null;
+  endsAt: Date | null;
   scheduleStatus: $Enums.SCHEDULE_STATUS;
   Package: {
     id: string;
@@ -33,9 +35,8 @@ export type TScheduleBooking = {
  *  schedule :{
  *      scheduleId: ....,
  *      date: ...., @FILTER
- *      fromTime: ....,
- *      toTime: .....,
- *      schedulePackage: ENUM(BF, LUNCH, DINNER, EXCLUSIVE)
+ *      startsAt: ....,   // UTC instant
+ *      endsAt: .....,    // UTC instant
  *      bookedSeats: ...., (this field is going to get data from n number of bookings which are associated to this specific schedule)
  *  }[]
  *

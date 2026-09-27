@@ -1,5 +1,6 @@
 import { calendarDateToDayKey, dayKeyOfDateColumn, getBookingWindow, istInstant, parseIstDayKey } from "@/lib/datetime";
 import { useClientSelector } from "@/hooks/clientStore/clientReducers";
+import { useSelectedSailing } from "@/hooks/useSelectedSailing";
 import { getPackageById } from "@/lib/features/client/packageClientSelectors";
 import { TPackageBookingRule } from "@/lib/config/bookingConfig.types";
 import { cn } from "@/lib/utils";
@@ -80,6 +81,13 @@ export const BookingCloseIn = ({
   const minLeadTimeHours = bookingRule.minLeadTimeHours;
 
   /**
+   * The selected date's actual departure, when a Schedule row already exists
+   * for it. Reduced to a primitive here on purpose — see the deps note below.
+   */
+  const { schedule } = useSelectedSailing({ packageId });
+  const scheduledDepartureMs = schedule?.startsAt?.getTime() ?? null;
+
+  /**
    * The window this badge counts down to. Gated on the date alone — deliberately
    * not on whether a schedule already exists for it, because
    * `filterDateFromCalender` disables days on the lead time alone. Gating here
@@ -92,20 +100,35 @@ export const BookingCloseIn = ({
    * regression fixed in 2af0c93.
    */
   const bookingWindow = useMemo(() => {
-    // The countdown is for a date the customer has selected but which may have
-    // no Schedule row yet, so the departure is derived from the package's IST
-    // time-of-day — the same value the schedule would be written with.
-    if (startMinutesIst === null || startMinutesIst === undefined) return null;
-    const dayKey =
-      typeof date === "string"
-        ? parseIstDayKey(date)
-        : calendarDateToDayKey(new Date(date ?? Date.now()));
-    if (!dayKey) return null;
-    return getBookingWindow({
-      departsAt: istInstant(dayKey, startMinutesIst),
-      minLeadTimeHours,
-    });
-  }, [date, startMinutesIst, minLeadTimeHours]);
+    /**
+     * Prefer the schedule's stored instant, which is what the server gates on
+     * (`userBookingExistingScheduleTRPC`). Re-deriving from the package's IST
+     * time-of-day discards a per-schedule override, so on a date an admin had
+     * moved this badge counted down to a departure nobody was sailing — and
+     * told the customer booking had closed while the server would still have
+     * taken it.
+     *
+     * The fallback is not a nicety: a date with no Schedule row yet has no
+     * instant to read, and the package's time-of-day is exactly what the row
+     * would be written with when the booking creates it.
+     */
+    const departsAt =
+      scheduledDepartureMs !== null
+        ? new Date(scheduledDepartureMs)
+        : (() => {
+            if (startMinutesIst === null || startMinutesIst === undefined) {
+              return null;
+            }
+            const dayKey =
+              typeof date === "string"
+                ? parseIstDayKey(date)
+                : calendarDateToDayKey(new Date(date ?? Date.now()));
+            return dayKey ? istInstant(dayKey, startMinutesIst) : null;
+          })();
+
+    if (!departsAt) return null;
+    return getBookingWindow({ departsAt, minLeadTimeHours });
+  }, [date, startMinutesIst, minLeadTimeHours, scheduledDepartureMs]);
 
   const calculateTimeLeft = useCallback((): TimeLeft => {
     if (!bookingWindow) {

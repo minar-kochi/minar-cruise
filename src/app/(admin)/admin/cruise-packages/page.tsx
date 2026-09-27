@@ -12,6 +12,7 @@ import HeaderTitleDescription from "@/components/admin/elements/headerTitleDescr
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Plus } from "lucide-react";
 export default async function CruisePackage() {
   const data = await db.package.findMany({
     select: {
@@ -20,8 +21,9 @@ export default async function CruisePackage() {
       title: true,
       duration: true,
       packageCategory: true,
-      packageType: true,
       isVisible: true,
+      showInCarousel: true,
+      showInSpecialSection: true,
     },
     orderBy: {
       packageCategory: "asc",
@@ -32,8 +34,17 @@ export default async function CruisePackage() {
       <div>
         <HeaderTitleDescription
           title="Packages"
-          description="Edit a package's copy, prices, amenities and images, or hide it from the public site."
+          description="Add a package, or edit one's copy, prices, amenities and images — or hide it from the public site."
         />
+      </div>
+      <div className="flex justify-end px-2">
+        <Link
+          className={buttonVariants({ variant: "default" })}
+          href="/admin/cruise-packages/new"
+        >
+          <Plus className="mr-1 size-4" />
+          New package
+        </Link>
       </div>
       <div className="border bg-sidebar m-2 p-2 rounded-md">
         <Table>
@@ -42,10 +53,10 @@ export default async function CruisePackage() {
               {/* <TableHead>id</TableHead> */}
               <TableHead className="max-sm:text-[9px]">ID</TableHead>
               <TableHead className="max-sm:text-[9px]">Title</TableHead>
+              <TableHead className="max-sm:text-[9px]">Home page</TableHead>
               <TableHead className="max-sm:text-[9px]">
                 Package Category
               </TableHead>
-              <TableHead className="max-sm:text-[9px]">Package Type</TableHead>
               <TableHead className="max-sm:text-[9px]">Visibility</TableHead>
               <TableHead className="max-sm:text-[9px]">Edit</TableHead>
             </TableRow>
@@ -61,7 +72,12 @@ export default async function CruisePackage() {
                     {item.title}
                   </TableCell>
                   <TableCell className="max-sm:text-[9px] max-sm:text-left">
-                    {item.packageType}
+                    {[
+                      item.showInCarousel && "Carousel",
+                      item.showInSpecialSection && "Special",
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "—"}
                   </TableCell>
                   <TableCell className="max-sm:text-[9px] max-sm:text-pretty">
                     {item.packageCategory.toLocaleLowerCase()}
@@ -82,6 +98,16 @@ export default async function CruisePackage() {
                 </TableRow>
               );
             })}
+            {data.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={6}
+                  className="py-10 text-center text-muted-foreground"
+                >
+                  No packages yet. Use “New package” above to add the first one.
+                </TableCell>
+              </TableRow>
+            ) : null}
           </TableBody>
         </Table>
       </div>

@@ -12,10 +12,11 @@ import {
 } from "@/components/ui/dialog";
 import { setSyncDatabaseUpdatesScheduleCreation } from "@/lib/features/schedule/ScheduleSlice";
 import { cn } from "@/lib/utils";
-import { formatIstMinutes } from "@/lib/datetime";
-import { scheduleTimeDraft } from "@/lib/features/schedule/selector";
-import { isStatusCustom } from "@/lib/validators/Schedules";
-import { TScheduleSelector } from "@/Types/type";
+import { formatIstMinutes, returnsNextIstDay } from "@/lib/datetime";
+import {
+  DefaultMergedSchedule,
+  scheduleTimeDraft,
+} from "@/lib/features/schedule/selector";
 import { formatDayKey, parseIstDayKey } from "@/lib/datetime";
 import { Check } from "lucide-react";
 import React, { useState } from "react";
@@ -24,16 +25,21 @@ import { SelectPackageById } from "@/lib/features/Package/selector";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
 import { ShouldPackageBeAvailableForPublicToSchedule } from "@/lib/validators/Package";
 
-export default function ScheduleAddButton({ type }: TScheduleSelector) {
+/**
+ * Creates the departure the composer is describing.
+ *
+ * Reads the draft under the `null` schedule id, because the row being composed
+ * is the one that has no id yet — see `TSailingProps`.
+ */
+export default function ScheduleAddButton() {
   const { invalidate } = trpc.useUtils().admin.schedule.getSchedulesByDateOrNow;
-  const { updatedDateSchedule, date, currentDateSchedule } = useAppSelector(
-    (state) => state.schedule,
-  );
+  const date = useAppSelector((state) => state.schedule.date);
   const [isOpen, setIsOpen] = useState(false);
+  const draft = useAppSelector((state) => DefaultMergedSchedule(state, null));
   const PackageDetails = useAppSelector((state) =>
-    SelectPackageById(state, updatedDateSchedule[type].packageId, type),
+    SelectPackageById(state, draft.packageId),
   );
-  const timer = useAppSelector((state) => scheduleTimeDraft(state, type));
+  const timer = useAppSelector((state) => scheduleTimeDraft(state, null));
   const { invalidate: InvalidateBookingScheduleInfinity } =
     trpc.useUtils().admin.booking.bookingScheduleInfinity;
   const { invalidate: InvalidateScheduleInfinity } =
@@ -61,7 +67,7 @@ export default function ScheduleAddButton({ type }: TScheduleSelector) {
           });
           const keyed = convertScheduleDataDateToDateString(data);
           await invalidate({ ScheduleDate: keyed.day });
-          dispatch(setSyncDatabaseUpdatesScheduleCreation(keyed, type));
+          dispatch(setSyncDatabaseUpdatesScheduleCreation(keyed));
         }
       },
       onError(error, variables, context) {
@@ -77,45 +83,45 @@ export default function ScheduleAddButton({ type }: TScheduleSelector) {
   ) {
     e.preventDefault();
     try {
-      if (!updatedDateSchedule) {
+      if (!draft.packageId) {
         return toast.error("Package has not selected. Please select a package");
       }
-      if (currentDateSchedule[type]?.packageId) {
-        return toast.error(
-          `Package is already been set for ${type}. Please try again.`,
-        );
-      }
 
-      if (!updatedDateSchedule[type]?.packageId) {
+      // There is deliberately no "this package is already scheduled today"
+      // guard here. That check existed because `@@unique([day, schedulePackage])`
+      // made a second sailing in a slot impossible, and refusing it up front gave
+      // a better message than the constraint violation would. A second departure
+      // of the same package is now the point; what is still illegal is two
+      // sailings whose windows intersect, and only the server can see that —
+      // `findOverlappingSchedule` reports it.
+
+      // `== null` not falsiness: 0 is midnight, a legal departure.
+      //
+      // Required for every category now, not just CUSTOM/EXCLUSIVE. A departure
+      // is identified by its window, so a schedule without one cannot be told
+      // apart from another of the same package on the same date.
+      if (timer.startMinutes == null || timer.endMinutes == null) {
         return toast.error(
-          `Could not Found the package for ${type}. Please try again.`,
+          `Please set a departure and a return time before creating this schedule.`,
         );
       }
 
       const needsExplicitTime =
         PackageDetails?.packageCategory &&
-        !ShouldPackageBeAvailableForPublicToSchedule(
-          PackageDetails.packageCategory,
-        );
+        !ShouldPackageBeAvailableForPublicToSchedule(PackageDetails);
 
-      // `== null` not falsiness: 0 is midnight, a legal departure.
-      if (
-        needsExplicitTime &&
-        (timer.startMinutes == null || timer.endMinutes == null)
-      ) {
-        return toast.error(
-          `Please Select a 'from' and 'To' for ${type} Schedule and  try again.`,
-        );
-      }
-
+      // See ScheduleUpdateButton: only a real draft, or a category that
+      // requires explicit times, counts as an override — a value merely
+      // prefilled from the package is the package's own time, and resending it
+      // would pin the schedule to a time it should keep inheriting.
+      //
+      // A second departure of the same package on one date is always a draft, so
+      // it always carries its window; nothing rides on the fallback there.
       const sendOverride = needsExplicitTime || timer.source === "draft";
 
       createNewSchedule({
-        packageId: updatedDateSchedule[type].packageId,
+        packageId: draft.packageId,
         ScheduleDate: date,
-        ScheduleTime: updatedDateSchedule[type].scheduleTime,
-        // See ScheduleUpdateButton: only a real draft, or a category that
-        // requires explicit times, counts as an override.
         overrideStartMinutes: sendOverride ? timer.startMinutes : null,
         overrideEndMinutes: sendOverride ? timer.endMinutes : null,
       });
@@ -139,17 +145,13 @@ export default function ScheduleAddButton({ type }: TScheduleSelector) {
         })}
       >
         <Check className="h-4 w-4" />
-        <p>Create {type}</p>
+        <p>Create departure</p>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Create a Schedule</DialogTitle>
           <DialogDescription className="">
-            Please verify the following details before creating a{" "}
-            <span className="bg-muted text-primary py-1 rounded-full font-medium px-2">
-              {type}
-            </span>{" "}
-            schedule for{" "}
+            Please verify the following details before creating a departure for{" "}
             <span className="inline-block bg-muted text-primary  rounded-full font-medium px-2">
               {formatDayKey(date, "date")}
             </span>
@@ -165,7 +167,11 @@ export default function ScheduleAddButton({ type }: TScheduleSelector) {
                 <span className="inline-block bg-muted text-primary  rounded-full font-medium px-2 mx-0.5">
                   {" "}
                   {timer.endMinutes != null
-                    ? formatIstMinutes(timer.endMinutes)
+                    ? `${formatIstMinutes(timer.endMinutes)}${
+                        returnsNextIstDay(timer.startMinutes, timer.endMinutes)
+                          ? " next day"
+                          : ""
+                      }`
                     : "—"}
                 </span>
               </>
@@ -206,21 +212,4 @@ export default function ScheduleAddButton({ type }: TScheduleSelector) {
       </DialogContent>
     </Dialog>
   );
-  // return (
-  //   <Button
-  //     variant={"outline"}
-  //     onClick={handleCreateSchedule}
-  //     className="rounded-xl border p-2 w-full hover:bg-secondary"
-  //   >
-  //     {isLoading ? (
-  //       <>
-  //         <Loader2 className="h-5 w-5 animate-spin" />
-  //       </>
-  //     ) : (
-  //       <>
-  //         <Check className="h-5 w-5" /> Create {type}
-  //       </>
-  //     )}
-  //   </Button>
-  // );
 }

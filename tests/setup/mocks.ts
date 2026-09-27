@@ -58,8 +58,6 @@ const holder = vi.hoisted(() => {
 
 vi.mock("@/lib/helpers/RazorPay", () => ({
   $RazorPay: { orders: { create: holder.ordersCreate } },
-  // Re-exported for completeness; the webhook uses @/lib/helpers/signature.
-  generateSignature: (data: unknown) => JSON.stringify(data),
 }));
 
 vi.mock("@/lib/helpers/resend", () => ({

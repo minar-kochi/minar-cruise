@@ -39,7 +39,7 @@ const env = {
   ADMIN_EMAIL: "admin@test.invalid",
   DEV_EMAIL: "dev@test.invalid",
   NEXT_PUBLIC_SYSTEM_EMAIL: "system@test.invalid",
-  NEXT_PUBLIC_DOMAIN: "http://localhost:3020",
+  NEXT_PUBLIC_DOMAIN: "http://localhost:3025",
 
   // Pinned empty on purpose — see the note above.
   // recaptcha.ts returns early when the secret is falsy, which is the no-op the

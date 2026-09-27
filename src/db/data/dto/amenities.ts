@@ -60,6 +60,7 @@ export const packageBookingRuleSelect = {
   minLeadTimeHours: true,
   minNewBookingCount: true,
   isBookableOnline: true,
+  onlyScheduledSailings: true,
 } satisfies Prisma.PackageSelect;
 
 /**
@@ -76,12 +77,22 @@ export function withPackageBookingRule<T extends TPackageRuleColumns>(
 ): Omit<T, keyof TPackageRuleColumns> & {
   bookingRule: TPackageBookingRule;
 } {
-  const { minLeadTimeHours, minNewBookingCount, isBookableOnline, ...rest } =
-    pkg;
+  const {
+    minLeadTimeHours,
+    minNewBookingCount,
+    isBookableOnline,
+    onlyScheduledSailings,
+    ...rest
+  } = pkg;
   return {
     ...rest,
     bookingRule: resolvePackageBookingRule(
-      { minLeadTimeHours, minNewBookingCount, isBookableOnline },
+      {
+        minLeadTimeHours,
+        minNewBookingCount,
+        isBookableOnline,
+        onlyScheduledSailings,
+      },
       defaults,
     ),
   };

@@ -1,11 +1,9 @@
 import {
   calendarDateToDayKey,
-  istInstant,
   isWithinBookingWindow,
+  type IstDayKey,
 } from "@/lib/datetime";
-import {
-    cn,
-} from "@/lib/utils";
+import { cn, cutOffDepartureForDay } from "@/lib/utils";
 import { TPackageBookingRule } from "@/lib/config/bookingConfig.types";
 import { isSunset } from "@/lib/validators/Package";
 import { $Enums } from "@prisma/client";
@@ -18,6 +16,12 @@ interface IClientCalenderScheduleDay {
   packageCategory: $Enums.PACKAGE_CATEGORY;
   /** The package's departure, minutes from IST midnight. */
   startMinutesIst: number;
+  /**
+   * Latest sailing of this package per day. The cut-off colouring must agree
+   * with `filterDateFromCalender`, which gates on the same map — otherwise a
+   * day could be selectable yet painted "not available", or the reverse.
+   */
+  latestDepartureByDay?: ReadonlyMap<IstDayKey, Date>;
   isLoading: boolean;
   /** This package's resolved booking rule, threaded down from the server. */
   bookingRule: TPackageBookingRule;
@@ -46,6 +50,7 @@ export default function ClientCalenderScheduleDay({
   blockedDate,
   packageCategory,
   startMinutesIst,
+  latestDepartureByDay,
   isLoading,
   bookingRule,
 }: IClientCalenderScheduleDay) {
@@ -62,7 +67,11 @@ export default function ClientCalenderScheduleDay({
   const isPackageSunset = isSunset(packageCategory);
 
   const isAvailableForNewBooking = isWithinBookingWindow({
-    departsAt: istInstant(calendarDateToDayKey(date), startMinutesIst),
+    departsAt: cutOffDepartureForDay({
+      dayKey: calendarDateToDayKey(date),
+      startMinutesIst,
+      latestDepartureByDay,
+    }),
     minLeadTimeHours: bookingRule.minLeadTimeHours,
   });
 

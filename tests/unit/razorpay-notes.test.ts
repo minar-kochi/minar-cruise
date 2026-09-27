@@ -1,125 +1,130 @@
 /**
- * Razorpay caps order `notes` at 15 key/value pairs, and the booking-link id has
- * to survive handle-order.ts's `schedule.create -> schedule.existing` rewrite.
- * Both are easy to break silently. Ported from scripts/assert-razorpay-notes.ts.
+ * What we ask Razorpay to hold on our behalf.
  *
- * `notes` is the entire contract between order creation and the webhook: it is
- * where a booking lives between the customer paying and the row existing. A
- * dropped key here is a booking that cannot be reconstructed after the money has
- * already been taken.
+ * This file used to assert that thirteen keys survived a rewrite, because
+ * `notes` WAS the booking between the customer paying and the row existing — a
+ * dropped key was a booking that could not be reconstructed after the money had
+ * been taken.
+ *
+ * 2026-08-decouple-slots inverted that. The booking is written as a RESERVED
+ * hold before the order is created, so the database is the record and notes
+ * only name the row. The tests are correspondingly inverted: the risk is no
+ * longer "a key went missing" but "a key came back", because every field here
+ * is a field the webhook might be tempted to trust instead of reading our own
+ * row.
  */
 import { describe, expect, it } from "vitest";
 import { getNotes } from "@/lib/razorpay/getNotes";
-import type {
-  TRazorPayEventsCreateSchedule,
-  TRazorPayEventsExistingSchedule,
+import {
+  razorpayNotesV1Schema,
+  razorpayNotesV2Schema,
 } from "@/Types/razorpay/type";
 
 const RAZORPAY_MAX_NOTES = 15;
 
-const booking = {
-  bookingId: "bk_1",
-  userId: "u_1",
-  name: "Test Customer",
-  email: "test@example.com",
-  adultCount: 2,
-  childCount: 1,
-  babyCount: 0,
-};
+const notes = getNotes({ bookingId: "bk_1" });
 
-const publicExisting = getNotes({
-  eventType: "schedule.existing",
-  packageId: "pk_1",
-  scheduleId: "sc_1",
-  packageTitle: "Sunset Dinner Cruise",
-  scheduledDate: "22-05-2026",
-  ...booking,
+describe("getNotes — the order/webhook contract", () => {
+  it("names the booking and nothing else about it", () => {
+    expect(notes.bookingId).toBe("bk_1");
+    expect(notes.v).toBe(2);
+  });
+
+  it("stays inside Razorpay's 15-key cap, with room to spare", () => {
+    expect(Object.keys(notes).length).toBeLessThanOrEqual(RAZORPAY_MAX_NOTES);
+    // Three: v, bookingId, Mode. The cap used to be the binding constraint —
+    // bookingLinkId was the 14th key and had to be spread conditionally to
+    // avoid an `undefined` occupying a slot.
+    expect(Object.keys(notes).length).toBe(3);
+  });
+
+  /**
+   * The regression this file exists for.
+   *
+   * Razorpay hands note values back as STRINGS, and the old webhook passed
+   * `adultCount` straight from the payload into `booking.create` while the
+   * capacity guard coerced its own copy — so the guard and the row could
+   * disagree about the same order. Not carrying the counts is what makes that
+   * class of bug unreachable.
+   */
+  it("carries no customer PII and no headcounts", () => {
+    const forbidden = [
+      "name",
+      "email",
+      "adultCount",
+      "childCount",
+      "babyCount",
+      "userId",
+      "packageId",
+      "packageTitle",
+      "scheduleId",
+      "scheduledDate",
+      "date",
+      "ScheduleTime",
+      "eventType",
+    ];
+    const present = Object.keys(notes);
+    for (const key of forbidden) {
+      expect(present, `notes must not carry "${key}"`).not.toContain(key);
+    }
+  });
+
+  it("round-trips through the schema the webhook parses it with", () => {
+    const parsed = razorpayNotesV2Schema.parse(notes);
+    expect(parsed).toEqual({ v: 2, bookingId: "bk_1" });
+  });
+
+  /**
+   * Razorpay stringifies note values, so the webhook must accept "2" where it
+   * wrote 2. `z.coerce` on `v` is what covers that.
+   */
+  it("parses when Razorpay returns the version as a string", () => {
+    expect(razorpayNotesV2Schema.parse({ v: "2", bookingId: "bk_1" })).toEqual({
+      v: 2,
+      bookingId: "bk_1",
+    });
+  });
+
+  it("refuses notes with no booking id", () => {
+    expect(() => razorpayNotesV2Schema.parse({ v: 2 })).toThrow();
+    expect(() =>
+      razorpayNotesV2Schema.parse({ v: 2, bookingId: "" }),
+    ).toThrow();
+  });
 });
 
-const publicCreate = getNotes({
-  eventType: "schedule.create",
-  packageId: "pk_1",
-  date: "2026-05-22",
-  ScheduleTime: "DINNER",
-  packageTitle: "Sunset Dinner Cruise",
-  ...booking,
-});
+describe("legacy v1 notes — the deploy-window drain", () => {
+  // Delete this block together with legacy-v1-notes.ts, one release after
+  // 2026-08-decouple-slots ships.
+  const v1 = {
+    eventType: "schedule.existing",
+    bookingId: "bk_old",
+    packageId: "pk_1",
+    userId: "u_1",
+    name: "Test Customer",
+    email: "test@example.com",
+    adultCount: "2",
+    childCount: "1",
+    babyCount: "0",
+    scheduleId: "sc_1",
+    scheduledDate: "2026-05-22",
+  };
 
-const linkExisting = getNotes({
-  eventType: "schedule.existing",
-  packageId: "pk_1",
-  scheduleId: "sc_1",
-  packageTitle: "Sunset Dinner Cruise",
-  scheduledDate: "22-05-2026",
-  bookingLinkId: "bl_1",
-  ...booking,
-}) as TRazorPayEventsExistingSchedule;
+  it("is recognised, with its string counts coerced", () => {
+    const parsed = razorpayNotesV1Schema.parse(v1);
+    expect(parsed.adultCount).toBe(2);
+    expect(parsed.childCount).toBe(1);
+    expect(parsed.babyCount).toBe(0);
+    expect(parsed.bookingId).toBe("bk_old");
+  });
 
-const linkCreate = getNotes({
-  eventType: "schedule.create",
-  packageId: "pk_1",
-  date: "2026-05-22",
-  ScheduleTime: "DINNER",
-  packageTitle: "Sunset Dinner Cruise",
-  bookingLinkId: "bl_1",
-  ...booking,
-}) as TRazorPayEventsCreateSchedule;
+  it("is NOT mistaken for the current shape", () => {
+    // The version key is the whole discriminator: v1 notes carry no `v`, so
+    // the v2 parse must fail and send them down the legacy path.
+    expect(razorpayNotesV2Schema.safeParse(v1).success).toBe(false);
+  });
 
-// The high-risk path: a link was issued for a date with no schedule, someone
-// created that schedule before the customer paid, and handle-order.ts rewrites
-// the notes. This replicates that transform exactly.
-const { ScheduleTime, packageId, date, eventType, ...rest } = linkCreate;
-const rewritten = getNotes({
-  eventType: "schedule.existing",
-  scheduleId: "sc_created_later",
-  packageId,
-  scheduledDate: date,
-  ...rest,
-}) as TRazorPayEventsExistingSchedule;
-
-describe("Public flow (no booking link) must be unchanged", () => {
-  it("schedule.existing has no bookingLinkId key", () =>
-    expect("bookingLinkId" in publicExisting).toBe(false));
-  it(`schedule.existing within the ${RAZORPAY_MAX_NOTES}-key cap`, () =>
-    expect(Object.keys(publicExisting).length).toBeLessThanOrEqual(RAZORPAY_MAX_NOTES));
-  it("schedule.create has no bookingLinkId key", () =>
-    expect("bookingLinkId" in publicCreate).toBe(false));
-});
-
-describe("Booking-link flow carries the id and stays within the cap", () => {
-  it("schedule.existing carries bookingLinkId", () =>
-    expect(linkExisting.bookingLinkId).toBe("bl_1"));
-  it(`schedule.existing within the ${RAZORPAY_MAX_NOTES}-key cap`, () =>
-    expect(Object.keys(linkExisting).length).toBeLessThanOrEqual(RAZORPAY_MAX_NOTES));
-  it("schedule.create carries bookingLinkId", () =>
-    expect(linkCreate.bookingLinkId).toBe("bl_1"));
-  it(`schedule.create within the ${RAZORPAY_MAX_NOTES}-key cap`, () =>
-    expect(Object.keys(linkCreate).length).toBeLessThanOrEqual(RAZORPAY_MAX_NOTES));
-});
-
-describe("handle-order.ts schedule.create -> schedule.existing rewrite", () => {
-  it("bookingLinkId survives the ...rest re-spread", () =>
-    expect(rewritten.bookingLinkId).toBe("bl_1"));
-  it("rewritten notes keep the booking id", () => expect(rewritten.bookingId).toBe("bk_1"));
-  it("rewritten notes keep the guest counts", () => expect(rewritten.adultCount).toBe(2));
-  it(`rewritten notes within the ${RAZORPAY_MAX_NOTES}-key cap`, () =>
-    expect(Object.keys(rewritten).length).toBeLessThanOrEqual(RAZORPAY_MAX_NOTES));
-});
-
-describe("No undefined values in any shape", () => {
-  // Razorpay drops/rejects undefined values; make sure we never emit one.
-  const SHAPES = [
-    ["public existing", publicExisting],
-    ["public create", publicCreate],
-    ["link existing", linkExisting],
-    ["link create", linkCreate],
-    ["rewritten", rewritten],
-  ] as const;
-
-  it.each(SHAPES)("%s has no undefined values", (_label, notes) => {
-    const undef = Object.entries(notes)
-      .filter(([, v]) => v === undefined)
-      .map(([k]) => k);
-    expect(undef).toEqual([]);
+  it("does not accept current notes as legacy", () => {
+    expect(razorpayNotesV1Schema.safeParse(notes).success).toBe(false);
   });
 });

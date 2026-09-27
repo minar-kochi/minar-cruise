@@ -1,11 +1,8 @@
-import { istMinutesOfInstant } from "@/lib/datetime";
+import { formatIstTime, istMinutesOfInstant } from "@/lib/datetime";
 import { RootState } from "@/lib/store/adminStore";
-import { TKeyOrganizedScheduleData } from "@/Types/Schedule/ScheduleSelect";
 import { TScheduleDataDayReplaceString } from "@/Types/type";
 import { createSelector } from "@reduxjs/toolkit";
-import { Packages } from "../Package/selector";
-import { TKeyOrganized } from "@/components/admin/dashboard/Schedule/ScheduleSelector";
-import { NUMBER_MATCH } from "@/lib/helpers/regex";
+import { AllPackages } from "../Package/selector";
 import { getPackageTitleWithTimeIfNotExists } from "@/lib/Data/manipulators/PackageManipulators";
 
 export const Schedule = (state: RootState) => state.schedule;
@@ -14,67 +11,74 @@ export const selectModal = createSelector([ModalSelect], (state) => state);
 export const CurrentSchedule = (state: RootState) =>
   state.schedule.currentDateSchedule;
 
+/**
+ * The saved row a screen is talking about.
+ *
+ * `null` means the admin is composing a new departure, so there is nothing
+ * saved to read — the shape the old slot key could not express, because a slot
+ * always named a place in the day whether or not it held a schedule.
+ */
+function savedSailing(
+  rows: TScheduleDataDayReplaceString[],
+  scheduleId: string | null,
+): TScheduleDataDayReplaceString | undefined {
+  if (!scheduleId) return undefined;
+  return rows.find((sailing) => sailing.id === scheduleId);
+}
+
 type TSelectBoxValueLableSelector = { value: string; label: string };
 export const scheduleIdAndPackageTitleSelector = createSelector(
-  [CurrentSchedule, Packages],
-  (currentSchedule, packages): { value: string; label: string }[] => {
-    let allSchedule = [
-      currentSchedule.breakfast,
-      currentSchedule.custom,
-      currentSchedule.dinner,
-      currentSchedule.lunch,
-      currentSchedule.sunset,
-    ];
-
-    let AllPackages = [
-      ...packages.breakfast,
-      ...packages.custom,
-      ...packages.dinner,
-      ...packages.lunch,
-      ...packages.sunset,
-    ];
-
-    let filteredNull = allSchedule.filter(
-      (fv) => fv && fv?.scheduleStatus !== "BLOCKED",
-    ) as TScheduleDataDayReplaceString[];
-
-    let data: TSelectBoxValueLableSelector[] = filteredNull.map((item) => {
-      const packageName = AllPackages.find((fv) => fv.id === item.packageId);
-      let title = packageName
-        ? getPackageTitleWithTimeIfNotExists(
-            packageName.title,
-            packageName.duration,
-            packageName.packageCategory,
-          )
-        : "";
-      return {
-        value: item.id,
-        label: title ?? item.scheduleStatus,
-      };
-    });
-    return data;
-  },
+  [CurrentSchedule, AllPackages],
+  (currentSchedule, packages): TSelectBoxValueLableSelector[] =>
+    // Already in departure order: the store sorts on the way in, so this reads
+    // like the day's timetable.
+    currentSchedule
+      .filter((sailing) => sailing.scheduleStatus !== "BLOCKED")
+      .map((item) => {
+        const packageName = packages.find((fv) => fv.id === item.packageId);
+        const title = packageName
+          ? getPackageTitleWithTimeIfNotExists(
+              packageName.title,
+              packageName.duration,
+              packageName.packageCategory,
+            )
+          : "";
+        // `title ?? item.scheduleStatus` never fell back: the branch above
+        // yields "" rather than null when no package matches, and `??` only
+        // catches null and undefined.
+        const name = title || item.scheduleStatus;
+        // The departure is part of the label because it is now the only thing
+        // distinguishing two sailings of the same package on one date — which
+        // the slot uniqueness constraint used to make impossible, and which
+        // this box exists to let an admin choose between.
+        return {
+          value: item.id,
+          label: item.startsAt
+            ? `${name} — ${formatIstTime(item.startsAt)}`
+            : name,
+        };
+      }),
 );
 
 export const DefaultMergedSchedule = createSelector(
-  [Schedule, (_, type: TKeyOrganizedScheduleData) => type],
+  [Schedule, (_: RootState, scheduleId: string | null) => scheduleId],
   (
-    { currentDateSchedule, updatedDateSchedule, date },
-    type,
+    { currentDateSchedule, updatedDateSchedule, draftScheduleId },
+    scheduleId,
   ): { packageId: string | null; changed: boolean } => {
-    if (
-      updatedDateSchedule[type] &&
-      updatedDateSchedule[type].packageId &&
-      typeof updatedDateSchedule[type].packageId === "string"
-    ) {
+    // A draft only speaks for the row it was opened on.
+    const draft =
+      draftScheduleId === scheduleId ? updatedDateSchedule : undefined;
+
+    if (draft && typeof draft.packageId === "string") {
       return {
-        packageId: updatedDateSchedule[type].packageId,
+        packageId: draft.packageId,
         changed: true,
       };
     }
 
     return {
-      packageId: currentDateSchedule[type]?.packageId ?? null,
+      packageId: savedSailing(currentDateSchedule, scheduleId)?.packageId ?? null,
       changed: false,
     };
   },
@@ -109,12 +113,17 @@ export type TScheduleTimer = {
 export const scheduleTimeDraft = createSelector(
   [
     Schedule,
-    Packages,
-    (_: RootState, type: TKeyOrganizedScheduleData) => type,
+    AllPackages,
+    (_: RootState, scheduleId: string | null) => scheduleId,
   ],
-  ({ currentDateSchedule, updatedDateSchedule }, packages, type): TScheduleTimer => {
-    const saved = currentDateSchedule[type];
-    const draft = updatedDateSchedule[type];
+  (
+    { currentDateSchedule, updatedDateSchedule, draftScheduleId },
+    packages,
+    scheduleId,
+  ): TScheduleTimer => {
+    const saved = savedSailing(currentDateSchedule, scheduleId);
+    const draft =
+      draftScheduleId === scheduleId ? updatedDateSchedule : undefined;
 
     const dbStartMinutes = saved?.startsAt
       ? istMinutesOfInstant(saved.startsAt)
@@ -127,25 +136,45 @@ export const scheduleTimeDraft = createSelector(
     // one on the saved row.
     const selectedPackageId = draft?.packageId ?? saved?.packageId ?? null;
     const pkg = selectedPackageId
-      ? [
-          ...packages.breakfast,
-          ...packages.lunch,
-          ...packages.sunset,
-          ...packages.dinner,
-          ...packages.custom,
-        ].find((p) => p.id === selectedPackageId) ?? null
+      ? (packages.find((p) => p.id === selectedPackageId) ?? null)
       : null;
 
     const pkgStart = pkg?.startMinutesIst ?? null;
+    // A time of day, like every other value this timer holds: a package that
+    // departs 23:00 for 210 minutes returns at 150 (02:30), not 1590. The
+    // server reads an end at or before the start as the next IST day, and
+    // `istMinutesSchema` rejects anything past 1439 — so the unwrapped sum made
+    // every overnight package impossible to schedule.
     const pkgEnd =
-      pkgStart != null && pkg?.duration != null ? pkgStart + pkg.duration : null;
+      pkgStart != null && pkg?.duration != null
+        ? (pkgStart + pkg.duration) % 1440
+        : null;
 
     // `!== undefined` rather than a truthiness test: 0 is midnight, and null is
     // the admin deliberately clearing the field. Both must beat the fallbacks.
-    if (draft?.startMinutes !== undefined || draft?.endMinutes !== undefined) {
+    //
+    // Each field is resolved ON ITS OWN. This used to return the draft pair as
+    // a whole — `draft.endMinutes ?? null` — so editing only Departs (23:00 ->
+    // 22:00) blanked the Returns 02:30 that was prefilled beside it, and the
+    // save was then refused for a missing return time. A field the admin has
+    // not touched keeps what it was showing: the saved sailing's time, else the
+    // package default — the same precedence as the branches below.
+    //
+    // `source` stays "draft" when EITHER field is drafted: the Add/Update
+    // buttons read it as "send both times as an override", and both values
+    // here are exactly what the admin sees on screen.
+    const startDrafted = draft?.startMinutes !== undefined;
+    const endDrafted = draft?.endMinutes !== undefined;
+    if (startDrafted || endDrafted) {
+      const fallback =
+        dbStartMinutes !== null
+          ? { start: dbStartMinutes, end: dbEndMinutes }
+          : { start: pkgStart, end: pkgEnd };
       return {
-        startMinutes: draft.startMinutes ?? null,
-        endMinutes: draft.endMinutes ?? null,
+        startMinutes: startDrafted
+          ? (draft?.startMinutes ?? null)
+          : fallback.start,
+        endMinutes: endDrafted ? (draft?.endMinutes ?? null) : fallback.end,
         dbStartMinutes,
         dbEndMinutes,
         source: "draft",
@@ -194,12 +223,12 @@ export const isScheduleInputsChanged = createSelector(
   [
     Schedule,
     scheduleTimeDraft,
-    (_: RootState, type: TKeyOrganized) => type,
+    (_: RootState, scheduleId: string | null) => scheduleId,
   ],
   (
-    { currentDateSchedule, updatedDateSchedule },
+    { currentDateSchedule, updatedDateSchedule, draftScheduleId },
     timer,
-    type,
+    scheduleId,
   ): TIsScheduleInputsChanged => {
     let Changed = {
       isTimeOnlyChanged: false,
@@ -209,11 +238,14 @@ export const isScheduleInputsChanged = createSelector(
       isTimeChanged: false,
       isAnyChanged: false,
     };
+    const saved = savedSailing(currentDateSchedule, scheduleId);
+    const draft =
+      draftScheduleId === scheduleId ? updatedDateSchedule : undefined;
+
     // if package id is changed.
     if (
-      updatedDateSchedule[type]?.packageId !== undefined &&
-      currentDateSchedule[type]?.packageId !==
-        updatedDateSchedule[type]?.packageId
+      draft?.packageId !== undefined &&
+      saved?.packageId !== draft?.packageId
     ) {
       Changed.packageId = true;
     }
@@ -252,25 +284,6 @@ export const isScheduleInputsChanged = createSelector(
     if (Changed.packageId || Changed.isTimeOnlyChanged) {
       Changed.isAnyChanged = true;
     }
-    // console.log(Changed);
     return Changed;
   },
 );
-/**
- * if nothing on database then its a new state
- * if there is something on database then its updating state.
- *
- * there can be a multiple state.
- * one to store the database state.
- * one to store the changed state.
- *
- *
- */
-
-// let defaultOrSelect = useMemo(() => {
-//   return selectedSchedulePackageId && selectedSchedulePackageId[type]?.id
-//     ? selectedSchedulePackageId[type]?.id
-//     : organizedSchedule && organizedSchedule[type]?.packageId
-//     ? organizedSchedule[type]?.packageId
-//     : "";
-// }, [selectedSchedulePackageId, organizedSchedule]);

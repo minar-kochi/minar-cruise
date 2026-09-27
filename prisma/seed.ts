@@ -38,7 +38,20 @@ async function main() {
     console.error("There is Existing data Found on the database \n");
     const isDeleted = await ClearDb();
     if (!isDeleted) {
-      console.error("You need to reset/migrate database before you seed");
+      // STOP, don't just complain. This used to log and fall through into the
+      // seed below, so a failed truncate meant seeding ON TOP of the data it
+      // had just failed to clear — duplicate packages, duplicate singletons,
+      // and a console.error that reads like an abort but isn't.
+      //
+      // ClearDb swallows everything from TruncateTable in a try/catch and
+      // returns false (prisma/functions/utils.ts), so `false` here covers both
+      // "the user declined the prompt" and "the guard refused the target".
+      // Neither is a state worth seeding into.
+      console.error(
+        "Refusing to seed: the existing data was not cleared.\n" +
+          "Reset or migrate the database first (see `make db-migrate`).",
+      );
+      process.exit(1);
     }
   }
   const isData = await db.booking.findMany();

@@ -1,20 +1,16 @@
-import { dayKeyOfDateColumn, type IstDayKey } from "@/lib/datetime";
-import { organizeScheduleData } from "@/lib/helpers/organizedData";
+import { type IstDayKey } from "@/lib/datetime";
+import { sortSailingsByDeparture } from "@/lib/helpers/organizedData";
 import {
   GroupedSchedulePackageData,
   TExcludedOrganizedUpComingSchedule,
-  TIsScheduleChange,
-  TKeyOrganizedScheduleData,
-  TOrganizedScheduleData,
-  TUpdatedDateSchedulePackageId,
-  TSchedulePackageData,
+  TScheduleDraft,
   InfinitySchedulesWithBookingCount,
   InfinitySchedulePackageData,
   GroupedScheduleWithBookingCount,
 } from "@/Types/Schedule/ScheduleSelect";
 import { TScheduleDataDayReplaceString } from "@/Types/type";
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { initialState } from "./initialState";
+import { emptyScheduleDraft, initialState } from "./initialState";
 import { $Enums } from "@prisma/client";
 
 export type TScheduleUtilsState = {
@@ -34,25 +30,92 @@ export type TScheduleState = {
    */
   date: IstDayKey;
   /**
-   * upComing Schedules that are formatted in YYYY-MM-DD[]
+   * The near-future sailings, flat and in running order, for the calendar dots.
+   *
+   * Five slot-named arrays until 2026-08-decouple-slots. One entry is now one
+   * departure rather than one date-in-a-slot, so several entries can share a
+   * `date` and the calendar dedupes for display.
    */
   upComingSchedules: TExcludedOrganizedUpComingSchedule;
   /**
-   * Current date schedule that is synced with database. (do not change is value.) but you can sync it with database.
+   * The saved sailings for `date`, in departure order — synced with the
+   * database, never edited in place.
+   *
+   * A record of five optional slots until 2026-08-decouple-slots. A list is now
+   * the only shape that can hold a day: two evening cruises at 15:30 and 17:30
+   * are two rows with nothing but their time windows to tell them apart.
    */
-  currentDateSchedule: TOrganizedScheduleData;
+  currentDateSchedule: TScheduleDataDayReplaceString[];
   ScheduleDataRaw: TScheduleDataDayReplaceString[] | [];
   /**
-   * Locally Store and Changeable Date schedule.
+   * Which saved sailing `updatedDateSchedule` belongs to.
+   *
+   * `null` means the draft is composing a NEW departure rather than editing an
+   * existing one. This is what the slot name used to do — identify the row a
+   * half-finished edit applies to — and it has to be carried explicitly now
+   * that a date can hold several rows of the same package.
    */
-  updatedDateSchedule: TUpdatedDateSchedulePackageId;
+  draftScheduleId: string | null;
   /**
-   * to notify whether a Schedule is not same as in the database.
+   * Locally Store and Changeable Date schedule.
+   *
+   * ONE draft, for the row named by `draftScheduleId`. The admin edits one
+   * departure at a time; five parallel drafts only existed because the form was
+   * five fixed slots rendered at once.
    */
-  isChangedUpdated: TIsScheduleChange;
+  updatedDateSchedule: TScheduleDraft;
+  /**
+   * Whether the active draft holds unsaved edits.
+   *
+   * Advisory only: whether a save would actually change anything is
+   * `isScheduleInputsChanged`, which compares the draft against the saved row.
+   * This flag is the cheaper "has the admin touched this form" question.
+   */
+  isChangedUpdated: boolean;
   AllSchedulesByDate: GroupedSchedulePackageData;
   SchedulesWithBookingData: GroupedScheduleWithBookingCount;
 } & TScheduleUtilsState;
+
+/**
+ * Forget a sailing that no longer exists in the database.
+ *
+ * Both deletion paths — unblocking a BLOCKED row and deleting a schedule
+ * outright — reduce to this now: the row is identified by its id, so there is
+ * no longer a per-slot variant of "remove it".
+ *
+ * Dropping the calendar entry by schedule id is what makes this correct for
+ * dates carrying several departures. The per-slot version removed the whole
+ * date from the slot's list, which was right only while a slot held at most one
+ * schedule; done today it would unmark a date whose other sailings still run.
+ */
+function forgetSailing(
+  state: TScheduleState,
+  scheduleId: string,
+  day: IstDayKey,
+) {
+  if (state.date === day) {
+    state.currentDateSchedule = state.currentDateSchedule.filter(
+      (sailing) => sailing.id !== scheduleId,
+    );
+  }
+  state.upComingSchedules = state.upComingSchedules.filter(
+    (upcoming) => upcoming.scheduleId !== scheduleId,
+  );
+  // A draft editing a row that has just been deleted has nothing left to apply to.
+  if (state.draftScheduleId === scheduleId) {
+    state.draftScheduleId = null;
+    state.updatedDateSchedule = { ...emptyScheduleDraft };
+    state.isChangedUpdated = false;
+  }
+}
+
+/** Start a fresh draft when the admin moves to a different row. */
+function retargetDraft(state: TScheduleState, scheduleId: string | null) {
+  if (state.draftScheduleId === scheduleId) return;
+  state.draftScheduleId = scheduleId;
+  state.updatedDateSchedule = { ...emptyScheduleDraft };
+  state.isChangedUpdated = false;
+}
 
 const scheduleSlice = createSlice({
   name: "schedule",
@@ -79,14 +142,21 @@ const scheduleSlice = createSlice({
 
         const formattedScheduleArray = uniqueSchedules?.reduce(
           (acc, schedule) => {
-            // `schedule.day` is already an IstDayKey. The old expression round-tripped
-          // it through a Date and back, which is a no-op only under TZ=UTC.
-          const dateKey = schedule.day;
+            // `schedule.day` is already an IstDayKey. The old expression
+            // round-tripped it through a Date and back, which is a no-op only
+            // under TZ=UTC.
+            const dateKey = schedule.day;
             (acc[dateKey] = acc[dateKey] || [])?.push(schedule);
             return acc;
           },
           {} as GroupedScheduleWithBookingCount,
         );
+
+        for (const dateKey of Object.keys(formattedScheduleArray)) {
+          formattedScheduleArray[dateKey] = sortSailingsByDeparture(
+            formattedScheduleArray[dateKey],
+          );
+        }
 
         return {
           payload: {
@@ -120,6 +190,15 @@ const scheduleSlice = createSlice({
           (acc[dateKey] = acc[dateKey] || [])?.push(schedule);
           return acc;
         }, {} as GroupedSchedulePackageData);
+
+        // A day's rows have no implicit order any more — there is no slot
+        // sequence to fall back on — so the departure instant is the order.
+        for (const dateKey of Object.keys(groupedSchedules)) {
+          groupedSchedules[dateKey] = sortSailingsByDeparture(
+            groupedSchedules[dateKey],
+          );
+        }
+
         return {
           payload: { data: groupedSchedules },
         };
@@ -144,9 +223,13 @@ const scheduleSlice = createSlice({
        * @param state
        * @param action
        */
-      reducer(state, action: PayloadAction<TOrganizedScheduleData>) {
+      reducer(state, action: PayloadAction<TScheduleDataDayReplaceString[]>) {
         state.currentDateSchedule = action.payload;
-        state.updatedDateSchedule = initialState.updatedDateSchedule;
+        // A draft belongs to a row on the day being left behind, so it cannot
+        // survive the switch.
+        state.draftScheduleId = null;
+        state.updatedDateSchedule = { ...emptyScheduleDraft };
+        state.isChangedUpdated = false;
       },
       /**
        * return data of the prepare is given back to the reducer to change the state,
@@ -155,51 +238,24 @@ const scheduleSlice = createSlice({
        * @returns
        */
       prepare(data: TScheduleDataDayReplaceString[] | null) {
-        if (!data) return { payload: initialState.currentDateSchedule };
-        const OrgData = organizeScheduleData({ data });
-        return {
-          payload: OrgData,
-        };
+        return { payload: data ? sortSailingsByDeparture(data) : [] };
       },
     },
+    /**
+     * A BLOCKED row has been lifted — the schedule it stood for is gone.
+     */
     setSyncDatabaseDeleteSchedule: {
       reducer(
         state,
-        action: PayloadAction<{
-          updatingDate: string;
-          currentDateSchedule: TScheduleDataDayReplaceString;
-          type: TKeyOrganizedScheduleData;
-          scheduleStatus: $Enums.SCHEDULE_STATUS;
-        }>,
+        action: PayloadAction<{ scheduleId: string; updatingDate: IstDayKey }>,
       ) {
-        const { payload } = action;
-        const { currentDateSchedule, scheduleStatus, type, updatingDate } =
-          payload;
-        //Filtering out the dates that are removed.
-        if (state.date === action.payload.updatingDate) {
-          const newFilteredUpComingScheduleDate = state.upComingSchedules[
-            type
-          ].filter((fv) => fv.date !== updatingDate);
-
-          //removing the date from the deleted State
-          state.upComingSchedules[type] = newFilteredUpComingScheduleDate;
-        }
-        state.currentDateSchedule[type] = null;
+        const { scheduleId, updatingDate } = action.payload;
+        forgetSailing(state, scheduleId, updatingDate);
       },
-      prepare(
-        data: TScheduleDataDayReplaceString,
-        type: TKeyOrganizedScheduleData,
-      ) {
+      prepare(data: TScheduleDataDayReplaceString) {
         // `data.day` is already an IstDayKey — the store is keyed by IST day.
-        const date = data.day;
-
         return {
-          payload: {
-            updatingDate: date,
-            currentDateSchedule: data,
-            type,
-            scheduleStatus: data.scheduleStatus,
-          },
+          payload: { scheduleId: data.id, updatingDate: data.day },
         };
       },
     },
@@ -207,69 +263,67 @@ const scheduleSlice = createSlice({
       reducer(
         state,
         action: PayloadAction<{
-          updatingDate: string;
-          currentDateSchedule: TScheduleDataDayReplaceString;
-          type: TKeyOrganizedScheduleData;
+          updatingDate: IstDayKey;
+          schedule: TScheduleDataDayReplaceString;
           scheduleStatus: $Enums.SCHEDULE_STATUS;
         }>,
       ) {
+        const { schedule, scheduleStatus, updatingDate } = action.payload;
+
         //if dates are eq then add to the current date schedule.
-        if (state.date === action.payload.updatingDate) {
-          state.currentDateSchedule[action.payload.type] =
-            action.payload.currentDateSchedule;
+        if (state.date === updatingDate) {
+          // Upsert rather than append: the Update button dispatches this too,
+          // and it re-sends a row already on screen. Slot assignment used to
+          // make that collapse for free.
+          const rows = state.currentDateSchedule.filter(
+            (sailing) => sailing.id !== schedule.id,
+          );
+          rows.push(schedule);
+          state.currentDateSchedule = sortSailingsByDeparture(rows);
         }
-        state.upComingSchedules[action.payload.type].push({
-          date: action.payload.updatingDate,
-          status: action.payload.scheduleStatus,
+
+        // Same upsert for the calendar list, and for the same reason: an update
+        // re-announces a sailing that is already listed, and appending blindly
+        // would leave the old window sitting next to the new one.
+        state.upComingSchedules = state.upComingSchedules.filter(
+          (upcoming) => upcoming.scheduleId !== schedule.id,
+        );
+        state.upComingSchedules.push({
+          scheduleId: schedule.id,
+          date: updatingDate,
+          startsAt: schedule.startsAt,
+          endsAt: schedule.endsAt,
+          status: scheduleStatus,
         });
       },
-      prepare(
-        data: TScheduleDataDayReplaceString,
-        type: TKeyOrganizedScheduleData,
-      ) {
+      prepare(data: TScheduleDataDayReplaceString) {
         // `data.day` is already an IstDayKey — the store is keyed by IST day.
-        const date = data.day;
         return {
           payload: {
-            updatingDate: date,
-            currentDateSchedule: data,
-            type,
+            updatingDate: data.day,
+            schedule: data,
             scheduleStatus: data.scheduleStatus,
           },
         };
       },
     },
+    /**
+     * A schedule has been deleted outright. Identical to
+     * `setSyncDatabaseDeleteSchedule` now that a row is removed by its id — the
+     * two only ever differed in which slot bookkeeping they did.
+     */
     setSyncDatabaseUpdatesScheduleDeletion: {
       reducer(
         state,
-        action: PayloadAction<{
-          updatingDate: string;
-          currentDateSchedule: TScheduleDataDayReplaceString;
-          type: TKeyOrganizedScheduleData;
-          scheduleStatus: $Enums.SCHEDULE_STATUS;
-        }>,
+        action: PayloadAction<{ scheduleId: string; updatingDate: IstDayKey }>,
       ) {
-        //if dates are eq then add to the current date schedule.
-        if (state.date === action.payload.updatingDate) {
-          state.currentDateSchedule[action.payload.type] = null;
-        }
-        state.upComingSchedules[action.payload.type] = state.upComingSchedules[
-          action.payload.type
-        ].filter((fv) => fv.date !== action.payload.updatingDate);
+        const { scheduleId, updatingDate } = action.payload;
+        forgetSailing(state, scheduleId, updatingDate);
       },
-      prepare(
-        data: TScheduleDataDayReplaceString,
-        type: TKeyOrganizedScheduleData,
-      ) {
+      prepare(data: TScheduleDataDayReplaceString) {
         // `data.day` is already an IstDayKey — the store is keyed by IST day.
-        const date = data.day;
         return {
-          payload: {
-            updatingDate: date,
-            currentDateSchedule: data,
-            type,
-            scheduleStatus: data.scheduleStatus,
-          },
+          payload: { scheduleId: data.id, updatingDate: data.day },
         };
       },
     },
@@ -288,7 +342,7 @@ const scheduleSlice = createSlice({
       }
     },
     /**
-     * set the upComingOrganizedDates which is in (YYYY-MM-DD(organized))[]
+     * set the upComing sailings that the calendar marks dates from.
      * @param action {TExcludedOrganizedUpComingSchedule}
      */
     setInitialOrganizedScheduleDates(
@@ -299,23 +353,26 @@ const scheduleSlice = createSlice({
     },
 
     /**
-     * This will change the locally selected package's according to their id and type.
-     * @param state
-     * @param action
+     * Point the draft at a departure and set its package.
+     *
+     * `scheduleId` is null when the admin is composing a new departure rather
+     * than re-pointing an existing one.
      */
     setUpdatableScheduleDate(
       state,
       action: PayloadAction<{
-        type: TKeyOrganizedScheduleData;
+        scheduleId: string | null;
         packageId: string;
       }>,
     ) {
-      const { payload } = action;
-      state.updatedDateSchedule[payload.type].packageId = payload.packageId;
+      const { scheduleId, packageId } = action.payload;
+      retargetDraft(state, scheduleId);
+      state.updatedDateSchedule.packageId = packageId;
       // Picking a different package drops any manual time the admin had set,
       // so the new package's own departure applies.
-      state.updatedDateSchedule[payload.type].startMinutes = undefined;
-      state.updatedDateSchedule[payload.type].endMinutes = undefined;
+      state.updatedDateSchedule.startMinutes = undefined;
+      state.updatedDateSchedule.endMinutes = undefined;
+      state.isChangedUpdated = true;
     },
     /**
      * Set the departure or return for a schedule, as minutes from IST midnight.
@@ -328,34 +385,37 @@ const scheduleSlice = createSlice({
     setUpdatableScheduleTime(
       state,
       action: PayloadAction<{
-        type: TKeyOrganizedScheduleData;
+        scheduleId: string | null;
         field: "startMinutes" | "endMinutes";
         minutes: number | null;
       }>,
     ) {
       const {
-        payload: { type, field, minutes },
+        payload: { scheduleId, field, minutes },
       } = action;
-      if (
-        !state.updatedDateSchedule[type].packageId &&
-        state.currentDateSchedule[type]?.packageId
-      ) {
-        state.updatedDateSchedule[type].packageId =
-          state.currentDateSchedule[type]?.packageId;
+      retargetDraft(state, scheduleId);
+      // Retiming a saved row still has to carry its package, because saving
+      // sends package and window together.
+      if (!state.updatedDateSchedule.packageId) {
+        const saved = scheduleId
+          ? state.currentDateSchedule.find(
+              (sailing) => sailing.id === scheduleId,
+            )
+          : undefined;
+        if (saved?.packageId) {
+          state.updatedDateSchedule.packageId = saved.packageId;
+        }
       }
-      state.updatedDateSchedule[type][field] = minutes;
+      state.updatedDateSchedule[field] = minutes;
+      state.isChangedUpdated = true;
     },
 
     /**
-     * turn up incase if a schedule is set to be changed.
-     * @param action
+     * The active draft has been written to the database; it holds nothing
+     * unsaved any more.
      */
-    setUpdatedDateSchedule(
-      state,
-      action: PayloadAction<{ type: TKeyOrganizedScheduleData }>,
-    ) {
-      let { type } = action.payload;
-      state.isChangedUpdated[type] = false;
+    setUpdatedDateSchedule(state) {
+      state.isChangedUpdated = false;
     },
   },
 });

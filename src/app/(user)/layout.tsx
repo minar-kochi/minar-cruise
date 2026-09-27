@@ -25,12 +25,29 @@ export async function generateMetadata(): Promise<Metadata> {
   return await constructMetadata({});
 }
 
+/**
+ * No `modal` slot here.
+ *
+ * This layout used to declare `modal: React.ReactNode` and render it, but there
+ * is no `@modal` directory under `src/app/(user)/` — the parallel route it named
+ * does not exist. Next therefore never passed the prop (it rendered as
+ * `undefined`, harmlessly), while the generated `LayoutProps` check in
+ * `.next/types/app/(user)/layout.ts` failed against the extra required prop and
+ * kept `pnpm type-check` permanently red. A type-check that is always red is a
+ * type-check nobody reads.
+ *
+ * The parallel-route pattern is alive and well next door — `admin/booking/@modal`
+ * and `admin/blog/@modal` both have real slots and real intercepting routes. If
+ * the public site ever wants one, add the directory and put the prop back.
+ *
+ * `#modal-root` below stays: it is the portal target for
+ * `src/components/custom/CustomModal.tsx`, which the exclusive-package enquiry
+ * card renders on a public page. It has nothing to do with parallel routes.
+ */
 export default function RootLayout({
   children,
-  modal,
 }: Readonly<{
   children: React.ReactNode;
-  modal: React.ReactNode;
 }>) {
   if (
     process.env.NEXT_PUBLIC_MAINTENANCE &&
@@ -51,7 +68,6 @@ export default function RootLayout({
           <InitialClientStateDispatcher>
             <Providers>
               <Toaster />
-              {modal}
               <div id="modal-root" />
               <Navbar />
               <div className="">{children}</div>

@@ -115,6 +115,9 @@ const CruiseTicket = ({ data }: CruiseTicketProps) => {
     sacCode: taxConfig?.sacCode,
   });
 
+  // Null for a booking with no Payments row — see createBookingData.
+  if (!ticket) return null;
+
   const customerName = data?.user?.name || "Guest";
   const departureDate = ticket.departureDate
     ? formatDayKey(parseIstDayKey(ticket.departureDate), "dateLong")

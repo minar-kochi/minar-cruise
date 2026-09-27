@@ -126,11 +126,13 @@ export default function OfflineBookingForm({
       adultCount: prefillData?.numOfAdults,
       childCount: prefillData?.numOfChildren,
       description: prefillData?.description,
-      discount: prefillData?.payment.discount,
-      advanceAmount: prefillData?.payment.advancePaid,
+      // `payment` is null until the booking is paid for, so these land on
+      // undefined — the same blank fields the ADD case already renders.
+      discount: prefillData?.payment?.discount,
+      advanceAmount: prefillData?.payment?.advancePaid,
       babyCount: prefillData?.numOfBaby,
-      billAmount: prefillData?.payment.totalAmount,
-      paymentMode: prefillData?.payment.modeOfPayment,
+      billAmount: prefillData?.payment?.totalAmount,
+      paymentMode: prefillData?.payment?.modeOfPayment,
       email: prefillData?.user.email ?? undefined,
       name: prefillData?.user.name,
       phone: prefillData?.user.contact ?? undefined,

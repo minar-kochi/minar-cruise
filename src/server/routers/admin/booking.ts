@@ -620,6 +620,11 @@ export const booking = router({
         const taxConfig = await getTaxConfig();
         const data = await db.booking.create({
           data: {
+            // An offline booking is taken at the counter: the payment is
+            // recorded in the same write, so it is CONFIRMED on arrival. It
+            // never passes through the RESERVED hold, which exists only to
+            // cover the gap while a customer is inside Razorpay checkout.
+            status: "CONFIRMED",
             schedule: {
               connect: {
                 id: scheduleId,
@@ -744,6 +749,15 @@ export const booking = router({
     }
     const bookedPackage = booking.schedule.Package;
     const payment = booking.payment;
+    // A RESERVED booking has no Payments row yet, and both templates below
+    // quote their amounts straight off it — there is no confirmation to resend
+    // until the order.paid webhook has written one.
+    if (!payment) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "This booking has not been paid for yet.",
+      });
+    }
     let duration = `${bookedPackage?.duration ? bookedPackage?.duration / 60 : "--"} Hr`;
     let isAdminMessageFailed: boolean = false;
     const adminEmailResponse = sendConfirmationEmail({

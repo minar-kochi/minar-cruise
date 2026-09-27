@@ -19,6 +19,9 @@ export type packagesPartialId = (Omit<
   | "minLeadTimeHours"
   | "minNewBookingCount"
   | "isBookableOnline"
+  | "onlyScheduledSailings"
+  | "showInCarousel"
+  | "showInSpecialSection"
 > & {
   id?: string;
   /** All default in the database; seed rows need not spell them out. */
@@ -28,6 +31,9 @@ export type packagesPartialId = (Omit<
   /** null = follow the default; 0 = no minimum. */
   minNewBookingCount?: number | null;
   isBookableOnline?: boolean;
+  onlyScheduledSailings?: boolean;
+  showInCarousel?: boolean;
+  showInSpecialSection?: boolean;
 })[];
 export type foodMenuPartialId = (Omit<FoodMenu, "id"> & { id?: string })[];
 /**

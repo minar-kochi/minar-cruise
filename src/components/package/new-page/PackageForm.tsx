@@ -1,10 +1,5 @@
 "use client";
-import {
-  formatDayKey,
-  istToday,
-  parseIstDayKey,
-  type IstDayKey,
-} from "@/lib/datetime";
+import { istToday, type IstDayKey } from "@/lib/datetime";
 
 import { trpc } from "@/app/_trpc/client";
 import PackageScheduleDialogs from "@/components/packages/PackageScheduleDialogs";
@@ -13,14 +8,10 @@ import {
   useClientSelector,
   useClientStore,
 } from "@/hooks/clientStore/clientReducers";
-import { setDate } from "@/lib/features/client/packageClientSlice";
-import { phoneNumberParser } from "@/lib/helpers/CommonBuisnessHelpers";
+import { setSailing } from "@/lib/features/client/packageClientSlice";
+import { openRazorpayCheckout } from "@/lib/razorpay/openCheckout";
 import { ParseScheduleConflicError } from "@/lib/TRPCErrorTransformer/utils";
-import {
-  absoluteUrl,
-  cn,
-  safeTotal,
-} from "@/lib/utils";
+import { cn, safeTotal } from "@/lib/utils";
 import { calculateGST, GST_RATE } from "@/lib/helpers/gst";
 import {
   makeOnlineBookingFormValidator,
@@ -32,6 +23,7 @@ import { ScheduleConflictError } from "@/Types/Schedule/ScheduleConflictError";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { $Enums } from "@prisma/client";
 import { TRPCClientError } from "@trpc/client";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { useForm } from "react-hook-form";
@@ -39,6 +31,7 @@ import toast from "react-hot-toast";
 import BookingFormCalender from "./BookingFormCalender";
 import BookingFormCard from "./BookingFormCard";
 import ColorRepresentationInfo from "./ColorRepresentationInfo";
+import SelectedSailingCard from "./selected-sailing-card";
 
 type TPackageForm = {
   packageId: string;
@@ -47,6 +40,12 @@ type TPackageForm = {
   childPrice: number;
   type?: "modal" | undefined;
   defaultDate?: IstDayKey;
+  /**
+   * `?scheduleId=` — the sailing on `defaultDate` a search result linked to.
+   * Seeded with the date so a link to the 17:30 sailing does not land on the
+   * day's 09:00 one.
+   */
+  defaultScheduleId?: string;
   /**
    * This package's resolved booking rule, read on the server and threaded down.
    * The form resolver is built from it so the party-size minimum and the boat
@@ -62,15 +61,21 @@ export default function PackageFormN({
   childPrice,
   type,
   defaultDate,
+  defaultScheduleId,
   bookingRule,
 }: TPackageForm) {
   const store = useClientStore();
+  const router = useRouter();
   const initialized = useRef(false);
 
   if (!initialized.current) {
     if (defaultDate?.length) {
-      console.log("DEFAULT DATE", defaultDate);
-      store.dispatch(setDate(defaultDate));
+      store.dispatch(
+        setSailing({
+          day: defaultDate,
+          scheduleId: defaultScheduleId ?? null,
+        }),
+      );
     }
     initialized.current = true;
   }
@@ -142,34 +147,33 @@ export default function PackageFormN({
       onMutate() {
         toast.loading("Confirming Schedule...");
       },
-      // @HOTFIX check callback url before deployment
-      async onSuccess(res) {
+      async onSuccess(res, variables) {
         toast.dismiss();
-        const notes = res?.order.notes!;
-        const options = {
-          key: process.env.NEXT_PUBLIC_RAZORPAY_KEYID,
-          name: notes?.name ?? undefined,
-          currency: "INR",
-          amount: res?.order?.amount,
-          order_id: res?.order.id,
-          callback_url: absoluteUrl(
-            `/success?b_id=${res.bookingId}&email=${res.email}&time=${(() => {
-              // date-fns `format` THREW on an empty field, which aborted
-              // checkout outright. `formatDayKey` returns "—" instead, and an
-              // em-dash must never reach a callback URL — so guard explicitly.
-              const day = parseIstDayKey(getValues("selectedScheduleDate"));
-              return day ? formatDayKey(day, "dateWeekday") : "";
-            })()}`,
-          ),
-          prefill: {
-            name: notes.name ?? undefined,
-            phone: phoneNumberParser(
-              res?.phone ? res?.phone?.toString() : undefined,
-            ),
+        await openRazorpayCheckout({
+          order: res.order,
+          bookingId: res.bookingId,
+          // From the form, not the order notes: notes now carry only
+          // { v, bookingId }. The customer's name was never Razorpay's to
+          // hold, and reading it back was a round trip through a third party
+          // for a value already in hand.
+          customerName: variables.name,
+          customerPhone: res?.phone,
+          customerEmail: res?.email,
+          onPaid(bookingId) {
+            router.push(`/success?b_id=${encodeURIComponent(bookingId)}`);
           },
-        };
-        const paymentModal = new window.Razorpay(options);
-        paymentModal.open();
+          onDismiss() {
+            toast("Payment cancelled — your seats aren't booked yet.", {
+              icon: "⚠️",
+            });
+          },
+          // A declined card, or a checkout that could not open at all. Both used
+          // to fall through to the "cancelled" toast above, which told the
+          // customer they had changed their mind when the bank had refused.
+          onFailed(reason) {
+            toast.error(reason);
+          },
+        });
       },
       onError(error, variables, context) {
         toast.dismiss();
@@ -271,16 +275,10 @@ export default function PackageFormN({
         onSubmit={handleSubmit(onSubmit)}
         className={cn("flex flex-col items-center w-full justify-center")}
       >
-        <div
-          className={cn(
-            " font-semibold text-xl rounded-md py-2 text-black px-6 mt-4 bg-secondary mb-2",
-            {
-              hidden: type,
-            },
-          )}
-        >
-          <div>{formatDayKey(date ?? istToday(), "dateWeekday")}</div>
-        </div>
+        <SelectedSailingCard
+          packageId={packageId}
+          className={cn({ hidden: type })}
+        />
         <BookingFormCalender
           setFormDateValue={setFormDateValue}
           setScheduleId={setScheduleId}

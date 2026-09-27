@@ -197,25 +197,27 @@ describe("day boundaries", () => {
   });
 });
 
-describe("schedule.existing — KNOWN GAP: no lead-time gate at all", () => {
+describe("schedule.existing — the lead-time gate applies here too", () => {
   /**
-   * `src/lib/helpers/bookingLink/expiry.ts` says this outright:
+   * This path had no gate at all. `src/lib/helpers/bookingLink/expiry.ts` said so
+   * outright:
    *
    *   "It also closes a gap in the existing flow — `schedule.existing` orders
    *    have no lead-time gate at all today, so without this a link could be paid
    *    ten minutes before the boat leaves."
    *
-   * Confirmed: userBookingExistingScheduleTRPC.ts contains no reference to
-   * isWithinBookingWindow, getBookingWindow or minLeadTimeHours. Whether a
-   * sailing is still bookable therefore depends on whether a Schedule row
-   * happens to exist for that date — the same customer, same package, same
-   * minute, is refused if the date is empty and charged if it is not.
+   * So whether a sailing was still bookable depended on whether a Schedule row
+   * happened to exist for that date: the same customer, package and minute was
+   * refused when the date was empty and charged when it was not. Since most real
+   * dates do have a row, the unguarded branch was the common one.
    *
-   * Asserted as-is so the asymmetry is visible and a fix is a deliberate change.
-   * When the gate is added, this test flips to `.rejects` and the one below it
-   * can go.
+   * The gate now reads `schedule.startsAt` — the stored instant the customer was
+   * actually shown — rather than re-deriving from the package the way the create
+   * path must. These three tests are the old "KNOWN GAP" block with the first two
+   * inverted; the third is unchanged and now asserts symmetry rather than
+   * asymmetry.
    */
-  it("charges for a sailing ten minutes from departure", async () => {
+  it("refuses a sailing ten minutes from departure", async () => {
     await makeSchedule({
       day: DAY,
       packageId: base.pkg.id,
@@ -226,14 +228,16 @@ describe("schedule.existing — KNOWN GAP: no lead-time gate at all", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(departsAt.getTime() - 10 * 60_000));
 
-    // No throw. An order is created and the customer is taken to checkout.
-    await caller.user.createRazorPayIntent(
-      bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
-    );
-    expect(razorpayMock.callCount()).toBe(1);
+    await expect(
+      caller.user.createRazorPayIntent(
+        bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
+      ),
+    ).rejects.toThrow(/too late/i);
+    // Nothing reached Razorpay: the customer is never taken to checkout.
+    expect(razorpayMock.callCount()).toBe(0);
   });
 
-  it("even charges for a sailing that has already departed", async () => {
+  it("refuses a sailing that has already departed", async () => {
     await makeSchedule({
       day: DAY,
       packageId: base.pkg.id,
@@ -244,15 +248,17 @@ describe("schedule.existing — KNOWN GAP: no lead-time gate at all", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(departsAt.getTime() + 6 * 3_600_000));
 
-    await caller.user.createRazorPayIntent(
-      bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
-    );
-    expect(razorpayMock.callCount()).toBe(1);
+    await expect(
+      caller.user.createRazorPayIntent(
+        bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
+      ),
+    ).rejects.toThrow(/too late/i);
+    expect(razorpayMock.callCount()).toBe(0);
   });
 
-  it("the same moment IS refused when no schedule row exists", async () => {
-    // The asymmetry, stated as a single assertion: identical request, identical
-    // clock, opposite outcome — decided only by whether the row is there.
+  it("refuses the same moment when no schedule row exists", async () => {
+    // Identical request, identical clock, and now identical outcome whether or
+    // not the row is there — which is the whole point of the fix.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(departsAt.getTime() - 10 * 60_000));
 
@@ -261,5 +267,23 @@ describe("schedule.existing — KNOWN GAP: no lead-time gate at all", () => {
         bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
       ),
     ).rejects.toThrow(/too late/i);
+  });
+
+  it("still accepts a sailing comfortably outside the lead time", async () => {
+    // The gate must not simply refuse everything on this path.
+    await makeSchedule({
+      day: DAY,
+      packageId: base.pkg.id,
+      packageStartMinutesIst: base.pkg.startMinutesIst,
+      packageDurationMinutes: base.pkg.duration,
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(departsAt.getTime() - 48 * 3_600_000));
+
+    await caller.user.createRazorPayIntent(
+      bookingInput({ packageId: base.pkg.id, selectedScheduleDate: DAY }),
+    );
+    expect(razorpayMock.callCount()).toBe(1);
   });
 });

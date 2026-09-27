@@ -79,6 +79,11 @@ export default function ScheduleTable() {
       </div>
       <div className="rounded-md p-2 border bg-sidebar m-2">
         <Table className="">
+          {/* There is no "Package Type" column any more. It rendered
+              `schedule.schedulePackage`, the slot enum — which was the closest
+              thing a schedule had to a name of its own. The window in "From To"
+              is what tells one of a date's departures from another now, and the
+              package's own category belongs to the package, not to a sailing. */}
           <TableHeader className="sm:text-sm md:text-md lg:text-lg bg-muted-foreground/10">
             <TableRow className="border-b">
               <TableHead className="h-16 w-[120px]  font-bold ">Date</TableHead>
@@ -87,9 +92,6 @@ export default function ScheduleTable() {
                 From To
               </TableHead>
               <TableHead className="h-16  font-bold ">Package Name</TableHead>
-              <TableHead className="h-16 w-[200px]  font-bold  max-sm:hidden">
-                Package Type
-              </TableHead>
               <TableHead className="h-16 w-[200px] font-bold ">
                 Package Status
               </TableHead>
@@ -160,15 +162,6 @@ export default function ScheduleTable() {
                       </TableCell>
                       <TableCell
                         className={`
-                       max-sm:text-[9px] max-sm:hidden
-                      ${index === 0 ? "pt-4" : "pt-2"}
-                      ${index === schedules.length - 1 ? "pb-4" : "pb-2"}
-                    `}
-                      >
-                        {schedule.schedulePackage}
-                      </TableCell>
-                      <TableCell
-                        className={`
                       max-sm:text-[9px]
                       ${index === 0 ? "pt-4" : "pt-2"}
                       ${index === schedules.length - 1 ? "pb-4" : "pb-2"}
@@ -193,7 +186,7 @@ export default function ScheduleTable() {
             {sortedEntries.length === 0 && (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={5}
                   className="h-24 text-center text-slate-500"
                 >
                   No schedules found

@@ -20,6 +20,8 @@
     "type-check": "tsc --pretty --noEmit",
     "format": "prettier --write \"**/*.{js,ts,tsx}\"",
     "db:backup": "bash ./scripts/db-backup.sh",
+    "db:migrate": "bash ./prisma/sql/migrate.sh",
+    "db:migrate:plan": "bash ./prisma/sql/migrate.sh --plan",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:unit": "vitest run --project unit",

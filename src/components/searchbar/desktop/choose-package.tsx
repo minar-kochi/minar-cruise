@@ -47,7 +47,6 @@ export function ChoosePackage({ className }: { className?: string }) {
             ? packages
                 .filter(
                   (fv) =>
-                    fv.packageCategory !== "CUSTOM" &&
                     fv.packageCategory !== "EXCLUSIVE",
                 )
                 ?.map((item) => (

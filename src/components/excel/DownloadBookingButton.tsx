@@ -34,7 +34,11 @@ import {
 } from "lucide-react";
 import ExcelJS from "exceljs";
 import { TGetBookingsByScheduleId } from "@/db/data/dto/schedule/schedule";
-import { dayKeyOfDateColumn, formatDayKey } from "@/lib/datetime";
+import {
+  dayKeyOfDateColumn,
+  formatDayKey,
+  formatIstRange,
+} from "@/lib/datetime";
 import toast from "react-hot-toast";
 
 interface IDownloadTable {
@@ -258,9 +262,14 @@ export default function DownloadBookingButton({ tableData }: IDownloadTable) {
         num: index + 1,
         name: user.name,
         bookingDate: createdAt,
-        package: schedule.schedulePackage,
-        advance: payment.advancePaid,
-        totalAmount: payment.totalAmount,
+        // The slot name is gone; the departure window is what identifies a
+        // sailing, and two on one date are now normal.
+        package: formatIstRange(schedule.startsAt, schedule.endsAt),
+        // Exports exactly the rows BookingTable shows, so an unpaid RESERVED
+        // hold has to appear here too — a passenger silently missing from a
+        // manifest is worse than one listed against a zero.
+        advance: payment?.advancePaid ?? 0,
+        totalAmount: payment?.totalAmount ?? 0,
         phone: user.contact,
         adult: numOfAdults,
         child: numOfChildren,

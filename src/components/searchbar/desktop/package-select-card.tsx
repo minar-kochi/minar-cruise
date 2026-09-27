@@ -1,4 +1,4 @@
-import { formatIstMinutes } from "@/lib/datetime";
+import { formatIstMinutes, returnsNextIstDay } from "@/lib/datetime";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TGetPackageSearchItems } from "@/db/data/dto/package";
 import { useAppSelector } from "@/hooks/adminStore/reducer";
@@ -44,6 +44,12 @@ export default function PackageSelectCard({ item }: TPackageSelectCard) {
             {formatIstMinutes(item.startMinutesIst ?? 0)}{" "}
             <span className="text-black">~</span>{" "}
             {formatIstMinutes((item.startMinutesIst ?? 0) + item.duration)}
+            {returnsNextIstDay(
+              item.startMinutesIst ?? 0,
+              (item.startMinutesIst ?? 0) + item.duration,
+            )
+              ? " (+1)"
+              : ""}
           </p>
           <div className="mt-2 text-sm md:bg-primary/10 flex w-max md:px-2 py-1.5 rounded-md">
             <p className="text-primary gap-2 flex items-center justify-center ">

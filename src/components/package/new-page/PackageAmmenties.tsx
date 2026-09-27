@@ -21,6 +21,8 @@ import PackageFormN from "./PackageForm";
 export default function PackageAmmenties({
   data,
   defaultDate,
+  defaultScheduleId,
+  isOnlineBookable,
   bookingRule,
 }: {
   data: TGetPackageById;
@@ -32,6 +34,14 @@ export default function PackageAmmenties({
    * calendar showed the URL's date while its form held today.
    */
   defaultDate?: IstDayKey;
+  /** `?scheduleId=`, threaded alongside `defaultDate`. */
+  defaultScheduleId?: string;
+  /**
+   * Decided once on the page — `isBookableOnline` and not a private-sailing
+   * package — so this dialog and the sidebar cannot disagree about whether
+   * the online form is offered.
+   */
+  isOnlineBookable: boolean;
 }) {
   return (
     <div>
@@ -74,7 +84,7 @@ export default function PackageAmmenties({
                   Book your Seats Now
                 </DialogTrigger>
                 <DialogContent className="w-full mr-8 max-w-[380px] sm:max-w-[550px] ">
-                  {!data.bookingRule.isBookableOnline ? (
+                  {!isOnlineBookable ? (
                     <ExclusivePackageEnquiryCard type="modal" />
                   ) : (
                     <PackageFormN
@@ -83,6 +93,7 @@ export default function PackageAmmenties({
                       packageId={data.id}
                       packageCategory={data.packageCategory}
                       defaultDate={defaultDate}
+                      defaultScheduleId={defaultScheduleId}
                       type="modal"
                       bookingRule={bookingRule}
                     />

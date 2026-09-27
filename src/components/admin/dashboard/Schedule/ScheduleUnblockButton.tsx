@@ -14,15 +14,18 @@ import {
 import { formatDayKey } from "@/lib/datetime";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
-import { TScheduleSelector } from "@/Types/type";
 import toast from "react-hot-toast";
 import { setSyncDatabaseDeleteSchedule } from "@/lib/features/schedule/ScheduleSlice";
 import { useRouter } from "next/navigation";
 
+/** Lifts a closure: the window becomes bookable again. */
 export default function ScheduleUnblockButton({
-  type,
   scheduleId,
-}: TScheduleSelector & { scheduleId: string }) {
+  label,
+}: {
+  scheduleId: string;
+  label: string;
+}) {
   const [open, isOpen] = useState(false);
   const date = useAppSelector((state) => state.schedule.date);
   const { invalidate: InvalidateScheduleInfinity } =
@@ -41,10 +44,10 @@ export default function ScheduleUnblockButton({
           });
           const keyed = convertScheduleDataDateToDateString(data);
           await invalidate({ ScheduleDate: keyed.day });
-          dispatch(setSyncDatabaseDeleteSchedule(keyed, type));
+          dispatch(setSyncDatabaseDeleteSchedule(keyed));
           isOpen(false);
           router.refresh();
-          toast.success("Schedule is blocked.");
+          toast.success("Closure removed.");
         } catch (error) {
           toast.error(
             "something went wrong while updating the UI please refresh",
@@ -70,15 +73,14 @@ export default function ScheduleUnblockButton({
         })}
       >
         <Ban className="h-4 w-4" />
-        Unblock {type}
+        Reopen this window
       </DialogTrigger>
 
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Block Schedule</DialogTitle>
+          <DialogTitle>Reopen Schedule</DialogTitle>
           <DialogDescription>
-            Are you sure to Block Schedule at {formatDayKey(date, "date")}{" "}
-            {type}
+            Are you sure to reopen {label} at {formatDayKey(date, "date")}?
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-1">
@@ -90,7 +92,7 @@ export default function ScheduleUnblockButton({
             onClick={handleUnblock}
             variant={"destructive"}
           >
-            Unblock {type} at {formatDayKey(date, "dateSlash")}{" "}
+            Reopen at {formatDayKey(date, "dateSlash")}{" "}
           </Button>
         </div>
       </DialogContent>

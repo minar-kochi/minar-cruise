@@ -1,11 +1,21 @@
-import { formatIstMinutes } from "@/lib/datetime";
+import type { IstDayKey } from "@/lib/datetime";
 import React from "react";
-import { Clock, User, Baby, ShipIcon } from "lucide-react";
+import { User, Baby, ShipIcon } from "lucide-react";
 import { TGetPackageById } from "@/db/data/dto/package";
 import { $Enums } from "@prisma/client";
 import { isPackageStatusExclusive } from "@/lib/validators/Package";
+import PackageHeaderTime from "./package-header-time";
 
-const PackageHeader = ({ data }: { data: TGetPackageById }) => {
+const PackageHeader = ({
+  data,
+  initialDate,
+  initialScheduleId,
+}: {
+  data: TGetPackageById;
+  initialDate?: IstDayKey;
+  /** `?scheduleId=` — which of `initialDate`'s sailings the link meant. */
+  initialScheduleId?: string;
+}) => {
   const formatPrice = (priceInPaise: number) => `₹${priceInPaise / 100}/-`;
 
   const categoryStyles: Record<$Enums.PACKAGE_CATEGORY, string> = {
@@ -65,17 +75,19 @@ const PackageHeader = ({ data }: { data: TGetPackageById }) => {
               </div>
             </div>
 
-            {/* Time Display */}
-            <div className="flex items-center gap-3 px-4 py-2 bg-white/70 rounded-lg shadow-md">
-              <Clock className="w-5 h-5 text-gray-700" />
-              <div className="text-gray-800">
-                <span className="text-xs block">Time</span>
-                <span className="font-bold">
-                  {formatIstMinutes(data.startMinutesIst)} -{" "}
-                  {formatIstMinutes(data.startMinutesIst + data.duration)}
-                </span>
-              </div>
-            </div>
+            {/*
+             * Time Display. A client component because the answer depends on
+             * the date the customer has picked — an admin can move a single
+             * sailing off the package's default departure, and this card is the
+             * only place on the page that states a time.
+             */}
+            <PackageHeaderTime
+              packageId={data.id}
+              startMinutesIst={data.startMinutesIst}
+              duration={data.duration}
+              initialDate={initialDate}
+              initialScheduleId={initialScheduleId}
+            />
           </div>
         )}
       </div>

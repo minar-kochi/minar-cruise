@@ -20,6 +20,7 @@ const rule = (minLeadTimeHours: number) =>
     minLeadTimeHours,
     minNewBookingCount: 0,
     isBookableOnline: true,
+    onlyScheduledSailings: false,
     maxBoatSeat: 150,
   }) as never;
 

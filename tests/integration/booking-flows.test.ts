@@ -62,7 +62,6 @@ describe("FLOW 1 — admin EXCLUSIVE schedule crossing midnight (22:00 -> 00:00)
         startsAt: crossing.startsAt,
         endsAt: crossing.endsAt,
         isTimeOverridden: crossing.isTimeOverridden,
-        schedulePackage: "CUSTOM",
         scheduleStatus: "AVAILABLE",
       },
     });
@@ -94,7 +93,6 @@ describe("FLOW 1 — admin EXCLUSIVE schedule crossing midnight (22:00 -> 00:00)
           // 09:00 IST on the 24th — one day off from the `day` column.
           startsAt: new Date("2026-11-24T03:30:00.000Z"),
           endsAt: new Date("2026-11-24T05:30:00.000Z"),
-          schedulePackage: "CUSTOM",
           scheduleStatus: "AVAILABLE",
         },
       }),
@@ -122,7 +120,6 @@ describe("FLOW 2 — a 1-9 o'clock time (the case the validators disagreed on)",
         startsAt: afternoon.startsAt,
         endsAt: afternoon.endsAt,
         isTimeOverridden: afternoon.isTimeOverridden,
-        schedulePackage: "CUSTOM",
         scheduleStatus: "AVAILABLE",
       },
     });
@@ -154,7 +151,6 @@ describe("FLOW 3 — a normal schedule inheriting the package's departure", () =
         startsAt: inherited.startsAt,
         endsAt: inherited.endsAt,
         isTimeOverridden: inherited.isTimeOverridden,
-        schedulePackage: "BREAKFAST",
         scheduleStatus: "AVAILABLE",
       },
     });
@@ -188,7 +184,6 @@ describe("FLOW 4 — booking-link snapshot does not drift when the package moves
         startsAt: inherited.startsAt,
         endsAt: inherited.endsAt,
         isTimeOverridden: inherited.isTimeOverridden,
-        schedulePackage: "BREAKFAST",
         scheduleStatus: "AVAILABLE",
       },
     });
@@ -204,6 +199,7 @@ describe("FLOW 4 — booking-link snapshot does not drift when the package moves
         minLeadTimeHours: 2,
         minNewBookingCount: 0,
         isBookableOnline: true,
+        onlyScheduledSailings: false,
         maxBoatSeat: 50,
       },
       now: new Date(frozenStartsAt.getTime() - 72 * 3600 * 1000),

@@ -186,6 +186,7 @@ export function filterDateFromCalender({
   dateArray,
   AvailableDate,
   startMinutesIst,
+  latestDepartureByDay,
   rule,
 }: {
   date: Date;
@@ -193,6 +194,12 @@ export function filterDateFromCalender({
   AvailableDate: IstDayKey[] | undefined;
   /** The package's departure, minutes from IST midnight. */
   startMinutesIst: number;
+  /**
+   * The latest `startsAt` of this package's sailings on each day that has any
+   * — see `cutOffDepartureForDay`. Omitted or missing a day, the package's
+   * default departure is used for it.
+   */
+  latestDepartureByDay?: ReadonlyMap<IstDayKey, Date>;
   rule: TPackageBookingRule;
 }) {
   const dayKey = calendarDateToDayKey(date);
@@ -205,11 +212,70 @@ export function filterDateFromCalender({
   // Strictly before today in IST — never the host's today.
   if (compareDayKeys(dayKey, istToday()) < 0) return true;
 
+  // An event package sails only where an admin scheduled it. Every other date
+  // would be refused at payment anyway (`resolveSailingForBooking`); disabling
+  // it here is what stops the customer picking it in the first place.
+  if (rule.onlyScheduledSailings && !AvailableDate?.includes(dayKey)) {
+    return true;
+  }
+
   // Past this package's cut-off for that date.
   return !isWithinBookingWindow({
-    departsAt: istInstant(dayKey, startMinutesIst),
+    departsAt: cutOffDepartureForDay({
+      dayKey,
+      startMinutesIst,
+      latestDepartureByDay,
+    }),
     minLeadTimeHours: rule.minLeadTimeHours,
   });
+}
+
+/**
+ * The departure a calendar day's cut-off is measured against.
+ *
+ * This was always `istInstant(day, pkg.startMinutesIst)` — the package's
+ * DEFAULT time. The server never gates on that when a sailing exists: it gates
+ * on the sailing's own `startsAt` (`reserveBookingAndCreateOrder`, via the
+ * resolver). So a sailing an admin moved to 23:00 on a package whose default is
+ * 09:00 was greyed out from 07:00 while the server would have sold it until
+ * 21:00.
+ *
+ * When the day has sailings of this package, the LATEST one decides: the day
+ * stays selectable while any of its sailings is still open, and the time
+ * picker / resolver take it from there. Only a day with no sailing yet falls
+ * back to the package default — which is exactly the time the row would be
+ * written with if a booking created it.
+ */
+export function cutOffDepartureForDay({
+  dayKey,
+  startMinutesIst,
+  latestDepartureByDay,
+}: {
+  dayKey: IstDayKey;
+  startMinutesIst: number;
+  latestDepartureByDay?: ReadonlyMap<IstDayKey, Date>;
+}): Date {
+  return (
+    latestDepartureByDay?.get(dayKey) ?? istInstant(dayKey, startMinutesIst)
+  );
+}
+
+/**
+ * Builds the `latestDepartureByDay` map from the month query's rows: for each
+ * IST day, the latest `startsAt` among this package's sailings. Rows without
+ * an instant are skipped (unreachable while `Schedule_instants_present` holds).
+ */
+export function latestDepartureByDayOf(
+  schedules: ReadonlyArray<{ day: Date; startsAt: Date | null }> | undefined,
+): Map<IstDayKey, Date> {
+  const out = new Map<IstDayKey, Date>();
+  for (const s of schedules ?? []) {
+    if (!s.startsAt) continue;
+    const day = dayKeyOfDateColumn(s.day);
+    const prev = out.get(day);
+    if (!prev || s.startsAt.getTime() > prev.getTime()) out.set(day, s.startsAt);
+  }
+  return out;
 }
 
 

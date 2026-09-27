@@ -14,13 +14,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { TGetPackageSearchItems } from "@/db/data/dto/package";
-import { phoneNumberParser } from "@/lib/helpers/CommonBuisnessHelpers";
+import { openRazorpayCheckout } from "@/lib/razorpay/openCheckout";
 import { ParseScheduleConflicError } from "@/lib/TRPCErrorTransformer/utils";
-import {
-  absoluteUrl,
-  cn,
-  safeTotal,
-} from "@/lib/utils";
+import { cn, safeTotal } from "@/lib/utils";
 import { calculateGST, GST_RATE } from "@/lib/helpers/gst";
 import {
   makeOnlineBookingFormValidator,
@@ -29,11 +25,8 @@ import {
 import { TSchedulesData } from "@/Types/Schedule/ScheduleSelect";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TRPCClientError } from "@trpc/client";
-import {
-  dayKeyOfDateColumn,
-  formatDayKey,
-  parseIstDayKey,
-} from "@/lib/datetime";
+import { dayKeyOfDateColumn, formatDayKey } from "@/lib/datetime";
+import { useRouter } from "next/navigation";
 import React from "react";
 import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { useForm } from "react-hook-form";
@@ -47,6 +40,7 @@ export default function QuickPackageForm({
   item,
   schedules,
 }: TPackageSelectCard) {
+  const router = useRouter();
   const {
     register,
     handleSubmit,
@@ -74,34 +68,31 @@ export default function QuickPackageForm({
       onMutate() {
         toast.loading("Confirming Schedule...");
       },
-      // @HOTFIX check callback url before deployment
-      async onSuccess(res) {
+      async onSuccess(res, variables) {
         toast.dismiss();
-        const notes = res?.order.notes!;
-        const options = {
-          key: process.env.NEXT_PUBLIC_RAZORPAY_KEYID,
-          name: notes?.name ?? undefined,
-          currency: "INR",
-          amount: res?.order?.amount,
-          order_id: res?.order.id,
-          callback_url: absoluteUrl(
-            `/success?email=${res.email}&time=${(() => {
-              // date-fns `format` THREW on an empty field, which aborted
-              // checkout outright. `formatDayKey` returns "—" instead, and an
-              // em-dash must never reach a callback URL — so guard explicitly.
-              const day = parseIstDayKey(getValues("selectedScheduleDate"));
-              return day ? formatDayKey(day, "dateWeekday") : "";
-            })()}`,
-          ),
-          prefill: {
-            name: notes.name ?? undefined,
-            phone: phoneNumberParser(
-              res?.phone ? res?.phone?.toString() : undefined,
-            ),
+        await openRazorpayCheckout({
+          order: res.order,
+          bookingId: res.bookingId,
+          // From the form, not the order notes: notes now carry only
+          // { v, bookingId }. The customer's name was never Razorpay's to
+          // hold, and reading it back was a round trip through a third party
+          // for a value already in hand.
+          customerName: variables.name,
+          customerPhone: res?.phone,
+          customerEmail: res?.email,
+          description: item.title,
+          onPaid(bookingId) {
+            router.push(`/success?b_id=${encodeURIComponent(bookingId)}`);
           },
-        };
-        const paymentModal = new window.Razorpay(options);
-        paymentModal.open();
+          onDismiss() {
+            toast("Payment cancelled — your seats aren't booked yet.", {
+              icon: "⚠️",
+            });
+          },
+          onFailed(reason) {
+            toast.error(reason);
+          },
+        });
       },
       onError(error, variables, context) {
         toast.dismiss();

@@ -22,6 +22,14 @@ export type TPackageState = {
   packages: TGetPackageSearchItems | null;
   selectedPackages: TGetPackageSearchItems;
   date: IstDayKey | null;
+  /**
+   * The sailing the customer chose on `date`, when they chose one. A day can
+   * hold several sailings of one package, and a date alone always resolved to
+   * the earliest. Advisory only: `pickSelectedSailing` honours it only while it
+   * names a sailing on `date`, so a leftover id can never follow the customer
+   * to another day.
+   */
+  scheduleId: string | null;
   resultedSchedules: ScheduleGrouped;
 };
 
@@ -29,13 +37,29 @@ const packageClientSlice = createSlice({
   name: "package",
   initialState: {
     date: null,
+    scheduleId: null,
     packages: null,
     selectedPackages: [],
     resultedSchedules: {},
   } as TPackageState,
   reducers: {
+    /**
+     * A date with no particular sailing: clears the chosen one, so the day's
+     * first sailing is assumed until the customer picks another. Every caller
+     * that only knows a date (the search bar's month picker, a bare
+     * `?selectedDate=`) wants exactly that.
+     */
     setDate(state, action: PayloadAction<IstDayKey>) {
       state.date = action.payload;
+      state.scheduleId = null;
+    },
+    /** A date AND the sailing on it — the time picker and the sailing chips. */
+    setSailing(
+      state,
+      action: PayloadAction<{ day: IstDayKey; scheduleId: string | null }>,
+    ) {
+      state.date = action.payload.day;
+      state.scheduleId = action.payload.scheduleId;
     },
     setInitialSelectedPackage(
       state,
@@ -43,8 +67,7 @@ const packageClientSlice = createSlice({
     ) {
       const filterdPackage = action.payload.filter(
         (item) =>
-          item.packageCategory !== "EXCLUSIVE" &&
-          item.packageCategory !== "CUSTOM",
+          item.packageCategory !== "EXCLUSIVE",
       );
       state.selectedPackages = filterdPackage;
     },
@@ -71,6 +94,7 @@ const packageClientSlice = createSlice({
     },
     clearPackageSearch(state) {
       state.date = null;
+      state.scheduleId = null;
       state.selectedPackages = [];
     },
     setSearchedPackages: {
@@ -107,6 +131,7 @@ export const {
   setSelectedPackage,
   setInitialSelectedPackage,
   setDate,
+  setSailing,
   setSearchedPackages,
   clearPackageSearch,
 } = packageClientSlice.actions;

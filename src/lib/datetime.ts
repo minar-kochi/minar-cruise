@@ -321,6 +321,27 @@ export function istMinutesOfInstant(instant: Date): IstMinutes {
   return (dt.hour * 60 + dt.minute) as IstMinutes;
 }
 
+/**
+ * Whether a departure/return pair of minutes-of-day lands on the next IST day.
+ * The return may be given unwrapped (`start + duration`, so 1590 for 02:30) or
+ * as a time of day (150); a return at or before the departure is the next day,
+ * the same reading `deriveScheduleInstants` makes.
+ */
+export function returnsNextIstDay(startMinutes: number, endMinutes: number) {
+  return endMinutes >= MINUTES_PER_DAY || endMinutes <= startMinutes;
+}
+
+/** `"11:00 PM – 2:30 AM (+1)"` from minutes, the `formatIstRange` of a package
+ *  default that has no instants yet. */
+export function formatIstMinutesRange(
+  startMinutes: number,
+  endMinutes: number,
+): string {
+  return `${formatIstMinutes(startMinutes)} – ${formatIstMinutes(endMinutes)}${
+    returnsNextIstDay(startMinutes, endMinutes) ? " (+1)" : ""
+  }`;
+}
+
 /** `540` -> `"9:00 AM"`. Values past midnight wrap for display; use
  *  `formatIstRange` when the caller needs to show that it crossed. */
 export function formatIstMinutes(minutes: IstMinutes | number): string {

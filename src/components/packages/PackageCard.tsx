@@ -1,4 +1,4 @@
-import { formatIstMinutes } from "@/lib/datetime";
+import { formatIstMinutesRange } from "@/lib/datetime";
 import Image from "next/image";
 
 import { Baby, Check, Clock, MapPin, UserRound } from "lucide-react";
@@ -69,8 +69,10 @@ const PackageCard = ({
           <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
             <span className="flex items-center gap-1">
               <Clock size={14} />
-              {formatIstMinutes(startMinutesIst)} –{" "}
-              {formatIstMinutes(startMinutesIst + duration)}
+              {formatIstMinutesRange(
+                startMinutesIst,
+                startMinutesIst + duration,
+              )}
             </span>
           </div>
         </div>

@@ -22,7 +22,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { VIEW_BEFORE_PX } from "@/constants/config";
 import { TRPCError } from "@trpc/server";
-import { dayKeyOfDateColumn, formatDayKey, formatIstDate } from "@/lib/datetime";
+import {
+  dayKeyOfDateColumn,
+  EMPTY_DISPLAY,
+  formatDayKey,
+  formatIstDate,
+} from "@/lib/datetime";
 import {
   EllipsisVertical,
   Eye,
@@ -519,15 +524,23 @@ export default function RecentBookingsPage() {
                               </Badge>
                             </TableCell>
 
+                            {/* A RESERVED hold has no Payments row yet, so
+                                nothing has been collected against it. */}
                             <TableCell className="text-center hidden lg:table-cell">
                               <span className="font-medium text-orange-600">
-                                ₹{booking.payment.advancePaid.toLocaleString()}
+                                ₹
+                                {(
+                                  booking.payment?.advancePaid ?? 0
+                                ).toLocaleString()}
                               </span>
                             </TableCell>
 
                             <TableCell className="text-center hidden lg:table-cell">
                               <span className="font-medium text-green-600">
-                                ₹{booking.payment.totalAmount.toLocaleString()}
+                                ₹
+                                {(
+                                  booking.payment?.totalAmount ?? 0
+                                ).toLocaleString()}
                               </span>
                             </TableCell>
 
@@ -545,13 +558,14 @@ export default function RecentBookingsPage() {
                             <TableCell className="text-center hidden lg:table-cell">
                               <Badge
                                 variant={
-                                  booking.payment.modeOfPayment === "ONLINE"
+                                  booking.payment?.modeOfPayment === "ONLINE"
                                     ? "default"
                                     : "secondary"
                                 }
                                 className="text-xs"
                               >
-                                {booking.payment.modeOfPayment}
+                                {booking.payment?.modeOfPayment ??
+                                  EMPTY_DISPLAY}
                               </Badge>
                             </TableCell>
 
