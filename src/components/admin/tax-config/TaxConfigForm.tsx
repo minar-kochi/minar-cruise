@@ -1,36 +1,33 @@
 "use client";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  AdminSection,
+  ErrorState,
+  FormField,
+  SaveBar,
+  SectionSkeleton,
+} from "@/components/admin/ui";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 import {
   TaxConfigValidator,
   TTaxConfigValidator,
 } from "@/lib/validators/TaxConfigValidator";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 
 export default function TaxConfigForm() {
   const utils = trpc.useUtils();
-  const { data, isLoading } = trpc.admin.taxConfig.getTaxConfig.useQuery();
+  const { data, isLoading, error, refetch, isRefetching } =
+    trpc.admin.taxConfig.getTaxConfig.useQuery();
 
   const {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<TTaxConfigValidator>({
     resolver: zodResolver(TaxConfigValidator),
     defaultValues: {
@@ -50,113 +47,104 @@ export default function TaxConfigForm() {
     }
   }, [data, reset]);
 
-  const { mutate: updateTaxConfig } =
-    trpc.admin.taxConfig.updateTaxConfig.useMutation({
-      onMutate() {
-        toast.loading("Updating tax configuration");
-      },
-      onError(error) {
-        toast.dismiss();
-        toast.error(error.message);
-      },
-      async onSuccess() {
-        toast.dismiss();
-        toast.success("Tax configuration updated");
-        await utils.admin.taxConfig.getTaxConfig.invalidate();
-        await utils.admin.taxConfig.getPublicTaxConfig.invalidate();
-      },
-    });
+  const {
+    mutate: updateTaxConfig,
+    isPending,
+    error: saveError,
+  } = trpc.admin.taxConfig.updateTaxConfig.useMutation({
+    onError(error) {
+      toast.error(error.message);
+    },
+    async onSuccess() {
+      toast.success("Tax settings saved.");
+      await utils.admin.taxConfig.getTaxConfig.invalidate();
+      await utils.admin.taxConfig.getPublicTaxConfig.invalidate();
+    },
+  });
 
   const onSubmit = (values: TTaxConfigValidator) => {
     updateTaxConfig(values);
   };
 
   if (isLoading) {
+    return <SectionSkeleton rows={3} />;
+  }
+
+  // Never show the form over its zero defaults: saving them would set GST to 0%.
+  if (error && !data) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="size-6 animate-spin" />
+      <div className="rounded-lg border bg-card">
+        <ErrorState
+          title="Couldn't load the tax settings"
+          description={error.message}
+          onRetry={() => refetch()}
+          retrying={isRefetching}
+        />
       </div>
     );
   }
 
   return (
-    <Card className="max-w-xl mx-auto">
-      <CardHeader>
-        <CardTitle>Tax Configuration</CardTitle>
-        <CardDescription>
-          GST values applied to new bookings. Existing bookings keep the rate
-          they were charged at.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-          <div>
-            <Label htmlFor="gstRate">GST Rate (%)</Label>
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      <AdminSection
+        title="Tax details"
+        description="Applied to new bookings. Existing bookings keep the rate they were charged at."
+      >
+        {/* Three short values: one row from lg. */}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:items-start">
+          <FormField
+            id="gstRate"
+            label="GST rate"
+            suffix="%"
+            error={errors.gstRate?.message}
+          >
             <Input
-              id="gstRate"
               type="number"
+              inputMode="decimal"
               step="0.01"
-              className="mt-1.5"
+              className="tabular-nums"
               {...register("gstRate", { valueAsNumber: true })}
             />
-            <p
-              className={cn("min-h-4 text-sm text-red-500 mt-1", {
-                hidden: !errors.gstRate,
-              })}
-            >
-              {errors.gstRate?.message}
-            </p>
-          </div>
+          </FormField>
 
-          <div>
-            <Label htmlFor="sacCode">SAC Code</Label>
+          <FormField
+            id="sacCode"
+            label="SAC code"
+            help="Printed on tickets, e.g. 998555."
+            error={errors.sacCode?.message}
+          >
             <Input
-              id="sacCode"
-              className="mt-1.5"
-              placeholder="998555"
+              inputMode="numeric"
+              className="tabular-nums"
               {...register("sacCode")}
             />
-            <p
-              className={cn("min-h-4 text-sm text-red-500 mt-1", {
-                hidden: !errors.sacCode,
-              })}
-            >
-              {errors.sacCode?.message}
-            </p>
-          </div>
+          </FormField>
 
-          <div>
-            <Label htmlFor="gstin">GSTIN</Label>
+          <FormField
+            id="gstin"
+            label="GSTIN"
+            help="15 characters, saved in capitals."
+            error={errors.gstin?.message}
+          >
             <Input
-              id="gstin"
-              className="mt-1.5 uppercase"
-              placeholder="32BSTPK7128K2Z8"
+              className="uppercase"
+              autoComplete="off"
+              spellCheck={false}
               {...register("gstin", {
                 setValueAs: (v) =>
                   typeof v === "string" ? v.toUpperCase() : v,
               })}
             />
-            <p
-              className={cn("min-h-4 text-sm text-red-500 mt-1", {
-                hidden: !errors.gstin,
-              })}
-            >
-              {errors.gstin?.message}
-            </p>
-          </div>
+          </FormField>
+        </div>
+      </AdminSection>
 
-          <Button type="submit" disabled={isSubmitting} className="w-full">
-            {isSubmitting ? (
-              <>
-                <Loader2 className="mr-2 size-4 animate-spin" />
-                Saving
-              </>
-            ) : (
-              "Save Configuration"
-            )}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+      <SaveBar
+        pending={isSubmitting || isPending}
+        dirty={isDirty}
+        error={saveError?.message}
+        label="Save tax settings"
+      />
+    </form>
   );
 }

@@ -1,71 +1,43 @@
 "use client";
-import { calendarDateToDayKey } from "@/lib/datetime";
-import { convertScheduleDataDateToDateString } from "@/lib/helpers/organizedData";
+import { calendarDateToDayKey, dayKeyToCalendarDate } from "@/lib/datetime";
 import React from "react";
-import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
-import {
-  setCurrentScheduleDate,
-  setDate,
-  setPopOverDateToggle,
-} from "@/lib/features/schedule/ScheduleSlice";
+import { useAppSelector } from "@/hooks/adminStore/reducer";
 import { cn, getPrevTimeStamp } from "@/lib/utils";
-import toast from "react-hot-toast";
 import { PopOverDatePicker } from "./PopOverScheduleDate";
 import { CustomDayContentWithScheduleIndicator } from "./CustomScheduleDateContent";
-import { trpc } from "@/app/_trpc/client";
+import { useScheduleDay } from "./useScheduleDay";
 
+/**
+ * The admin's "which day am I looking at" control. Also used by the booking
+ * screens (move/change booking), where it drives the same store date.
+ */
 export default function ScheduleDatePicker({
   className,
 }: {
   className?: string;
 }) {
   const date = useAppSelector((state) => state.schedule.date);
-  const dispatch = useAppDispatch();
-
-  const { fetch } = trpc.useUtils().admin.schedule.getSchedulesByDateOrNow;
+  const { load } = useScheduleDay();
 
   return (
     <PopOverDatePicker
       date={date}
       calenderProps={{
         components: {
-          DayContent: (props) => CustomDayContentWithScheduleIndicator(props),
+          DayContent: CustomDayContentWithScheduleIndicator,
         },
         sizeMode: "lg_admin",
         mode: "single",
-        classNames: {
-          // day_disabled: ""
-        },
-        selected: new Date(date),
+        // The cell the operator clicked, not `new Date(key)` (UTC midnight,
+        // which highlights the previous day west of UTC).
+        selected: dayKeyToCalendarDate(date),
         onSelect: async (selectedDate) => {
-          if (!selectedDate) {
-            return;
-          }
-          dispatch(setPopOverDateToggle(false));
-          let DateStringFormated = calendarDateToDayKey(selectedDate);
-          try {
-            if (selectedDate) {
-              dispatch(setDate(DateStringFormated));
-              const data = await fetch({
-                ScheduleDate: DateStringFormated,
-              });
-              dispatch(
-                setCurrentScheduleDate(
-                  (data ?? []).map(convertScheduleDataDateToDateString),
-                ),
-              );
-            }
-          } catch (error) {
-            console.log(error);
-            toast.error("Something went wrong while loading..");
-          } finally {
-            // Remove Loading..
-            dispatch(setPopOverDateToggle(false));
-          }
+          if (!selectedDate) return;
+          await load(calendarDateToDayKey(selectedDate));
         },
-        disabled: (date) => {
-          let currDate = getPrevTimeStamp(Date.now());
-          return date < new Date(currDate);
+        disabled: (day) => {
+          const currDate = getPrevTimeStamp(Date.now());
+          return day < new Date(currDate);
         },
         className: cn("", className),
       }}

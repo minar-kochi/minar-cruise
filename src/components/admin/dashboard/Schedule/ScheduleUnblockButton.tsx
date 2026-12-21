@@ -1,32 +1,26 @@
 "use client";
 import { convertScheduleDataDateToDateString } from "@/lib/helpers/organizedData";
 import { trpc } from "@/app/_trpc/client";
-import { Ban } from "lucide-react";
-import React, { useState } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { LockOpen } from "lucide-react";
+import React from "react";
 import { formatDayKey } from "@/lib/datetime";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { ConfirmDialog, DangerButton } from "@/components/admin/ui";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
 import toast from "react-hot-toast";
 import { setSyncDatabaseDeleteSchedule } from "@/lib/features/schedule/ScheduleSlice";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
 
 /** Lifts a closure: the window becomes bookable again. */
 export default function ScheduleUnblockButton({
   scheduleId,
   label,
+  className,
 }: {
   scheduleId: string;
   label: string;
+  className?: string;
 }) {
-  const [open, isOpen] = useState(false);
   const date = useAppSelector((state) => state.schedule.date);
   const { invalidate: InvalidateScheduleInfinity } =
     trpc.useUtils().admin.schedule.getSchedulesInfinity;
@@ -34,68 +28,45 @@ export default function ScheduleUnblockButton({
   const dispatch = useAppDispatch();
   const router = useRouter();
 
-  const { isPending, mutate } =
-    trpc.admin.schedule.unBlockScheduleById.useMutation({
-      async onSuccess(data, variables, context) {
-        // setSyncDatabaseDeleteSchedule
-        try {
-          await InvalidateScheduleInfinity(undefined, {
-            type: "all",
-          });
-          const keyed = convertScheduleDataDateToDateString(data);
-          await invalidate({ ScheduleDate: keyed.day });
-          dispatch(setSyncDatabaseDeleteSchedule(keyed));
-          isOpen(false);
-          router.refresh();
-          toast.success("Closure removed.");
-        } catch (error) {
-          toast.error(
-            "something went wrong while updating the UI please refresh",
-          );
-        }
-      },
-      onError(error, variables, context) {
-        toast.error(error.message);
-      },
-    });
+  const { mutateAsync } = trpc.admin.schedule.unBlockScheduleById.useMutation({
+    async onSuccess(data, variables, context) {
+      // setSyncDatabaseDeleteSchedule
+      try {
+        await InvalidateScheduleInfinity(undefined, {
+          type: "all",
+        });
+        const keyed = convertScheduleDataDateToDateString(data);
+        await invalidate({ ScheduleDate: keyed.day });
+        dispatch(setSyncDatabaseDeleteSchedule(keyed));
+        router.refresh();
+        toast.success("Closure removed.");
+      } catch (error) {
+        toast.error("The closure was removed, but this screen did not update. Reload the page.");
+      }
+    },
+    onError(error, variables, context) {
+      toast.error(error.message);
+    },
+  });
 
-  const handleUnblock = () => {
-    mutate({
+  const handleUnblock = () =>
+    mutateAsync({
       scheduleId,
     });
-  };
-  return (
-    <Dialog open={open} onOpenChange={isOpen}>
-      <DialogTrigger
-        className={buttonVariants({
-          variant: "destructive",
-          className: "w-full  gap-1",
-        })}
-      >
-        <Ban className="h-4 w-4" />
-        Reopen this window
-      </DialogTrigger>
 
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Reopen Schedule</DialogTitle>
-          <DialogDescription>
-            Are you sure to reopen {label} at {formatDayKey(date, "date")}?
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex gap-1">
-          <Button className="" variant={"secondary"}>
-            Cancel
-          </Button>
-          <Button
-            disabled={isPending}
-            onClick={handleUnblock}
-            variant={"destructive"}
-          >
-            Reopen at {formatDayKey(date, "dateSlash")}{" "}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+  return (
+    <ConfirmDialog
+      trigger={
+        <DangerButton type="button" size="sm" className={cn("gap-1.5", className)}>
+          <LockOpen className="size-4" aria-hidden />
+          Reopen
+        </DangerButton>
+      }
+      title={`Reopen ${label.replace(/^Closed /, "")} on ${formatDayKey(date, "dateLong")}?`}
+      description="The closure is removed. This window can be booked and scheduled again."
+      confirmLabel="Reopen window"
+      pendingLabel="Reopening"
+      onConfirm={handleUnblock}
+    />
   );
 }

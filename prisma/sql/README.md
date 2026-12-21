@@ -36,7 +36,7 @@ once, the ledger recording the migration.
 | `EMPTY` | no `Schedule` table | `db push`, then the constraints `db push` cannot express, then seed |
 | `LEGACY` | `Schedule.fromTime` exists | the whole chain |
 | `POST_TZ` | `Schedule.schedulePackage` exists | the decouple-slots half |
-| `CONTRACTED` | neither | the later additive steps (`2026-09-event-packages/`), then verification |
+| `CONTRACTED` | neither | the later additive steps (`2026-09-event-packages/`, `2026-10-checkout-leads/`), then verification |
 
 A run interrupted anywhere is resumed by running it again — state detection
 alone recovers it even with the ledger missing entirely.
@@ -94,6 +94,7 @@ store, and that an overlap is refused whatever its date.
 | `2026-08-decouple-slots/` | Removes `SCHEDULED_TIME` and the one-sailing-per-slot cap; adds `BOOKING_STATUS` and the global overlap EXCLUDE. |
 | `2026-08-schedule-overlap/` | **Superseded.** Never applied to production and never can be — it aborts on historical overlaps. `2026-08-decouple-slots/006_contract.sql` replaces it. `tests/setup-test-db.sh` applies it only to exercise the same replacement production performs. |
 | `2026-09-event-packages/` | Adds `Package.onlyScheduledSailings`; adds `showInCarousel`/`showInSpecialSection`, backfilled from `packageType`, then drops `packageType`. Runs before the full chain's schema catch-up (which would drop `packageType` before the backfill read it), and on its own for `CONTRACTED` databases. |
+| `2026-10-checkout-leads/` | Adds `LEAD_STATUS` and the `Booking` columns behind Admin > Leads: when a checkout was abandoned and why (001), the admin's follow-up (001), when to call back plus how many calls so far (002), and the `CallListEntry` table for people added from Admin > Customers (003). Additive only; runs in either path. |
 | `baseline-2026-08.prisma` | Frozen "before" schema. Do not edit. See its header. |
 
 ## After production is migrated

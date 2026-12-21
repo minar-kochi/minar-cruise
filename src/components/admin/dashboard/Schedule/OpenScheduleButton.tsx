@@ -1,16 +1,11 @@
 "use client";
-import { Button } from "@/components/ui/button";
 import { SidebarMenuButton } from "@/components/ui/sidebar";
-import { ModalContext } from "@/context/ModalProvider";
-import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
-import {
-  setIsModalOpen,
-  setIsModalToggle,
-} from "@/lib/features/modal/modalSlice";
-import { selectModal } from "@/lib/features/schedule/selector";
-import React, { useContext } from "react";
-import toast from "react-hot-toast";
+import { useAppDispatch } from "@/hooks/adminStore/reducer";
+import { setIsModalToggle } from "@/lib/features/modal/modalSlice";
+import { CalendarClock } from "lucide-react";
+import React from "react";
 
+/** Opens the quick schedule panel (a sheet) over whatever screen is open. */
 export default function OpenScheduleButton({ title }: { title?: string }) {
   const dispatch = useAppDispatch();
   return (
@@ -18,9 +13,10 @@ export default function OpenScheduleButton({ title }: { title?: string }) {
       onClick={() => {
         dispatch(setIsModalToggle());
       }}
-      className="w-full font-bold py-6 bg-muted hover:bg-muted/50"
+      className="font-medium"
     >
-      {title ? title : <p className="text-center mx-auto">Manage Schedule</p>}
+      <CalendarClock aria-hidden />
+      <span>{title ?? "Quick schedule"}</span>
     </SidebarMenuButton>
   );
 }

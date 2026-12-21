@@ -1,6 +1,10 @@
 import BookingPageWrapper from "@/components/admin/booking/BookingPageWrapper";
-import Loader from "@/components/custom/Loading";
+import { BOOKING_COLUMNS } from "@/components/admin/booking/BookingTable";
+import { AdminPage, DataTable } from "@/components/admin/ui";
+import type { Metadata } from "next";
 import { Suspense } from "react";
+
+export const metadata: Metadata = { title: "Sailing bookings" };
 
 interface IViewBooking {
   params: {
@@ -16,7 +20,22 @@ export default async function ViewBooking({
   searchParams,
 }: IViewBooking) {
   return (
-    <Suspense fallback={<Loader className="h-[calc(100vh-65px)]" />}>
+    <Suspense
+      fallback={
+        <AdminPage
+          title="Sailing bookings"
+          back={{ href: "/admin/booking", label: "Bookings by sailing" }}
+          width="full"
+        >
+          <DataTable
+            columns={BOOKING_COLUMNS}
+            cards={null}
+            isLoading
+            skeletonRows={6}
+          />
+        </AdminPage>
+      }
+    >
       <BookingPageWrapper scheduleId={scheduleId} />
     </Suspense>
   );

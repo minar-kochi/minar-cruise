@@ -233,29 +233,101 @@ export type TBookingLinkListItem = Awaited<
   ReturnType<typeof listBookingLinks>
 >["items"][number];
 
+/**
+ * The WHERE for one status filter, evaluated at ONE instant.
+ *
+ * Expiry is lazy: nothing sweeps a lapsed link to EXPIRED, so an ACTIVE row
+ * whose `expiresAt` has passed is already dead (`isBookingLinkExpired` refuses
+ * it at checkout). Filtering on the stored enum alone listed those under
+ * "Active" with an "Expired" badge, and hid them from "Expired". The boundary
+ * matches `isBookingLinkExpired`: expired when `expiresAt <= now`.
+ */
+export function bookingLinkStatusWhere(
+  status: $Enums.BOOKING_LINK_STATUS | "ALL",
+  now: Date,
+): Prisma.BookingLinkWhereInput | undefined {
+  switch (status) {
+    case "ALL":
+      return undefined;
+    case "ACTIVE":
+      return { status: "ACTIVE", expiresAt: { gt: now } };
+    case "EXPIRED":
+      return {
+        OR: [
+          { status: "EXPIRED" },
+          { status: "ACTIVE", expiresAt: { lte: now } },
+        ],
+      };
+    default:
+      return { status };
+  }
+}
+
+/** The status an operator should see: a lapsed ACTIVE link reads EXPIRED. */
+export function effectiveBookingLinkStatus(
+  status: $Enums.BOOKING_LINK_STATUS,
+  expiresAt: Date,
+  now: Date,
+): $Enums.BOOKING_LINK_STATUS {
+  return status === "ACTIVE" && expiresAt.getTime() <= now.getTime()
+    ? "EXPIRED"
+    : status;
+}
+
 export async function listBookingLinks({
   cursor,
   limit = 20,
   status = "ALL",
+  now = new Date(),
 }: {
   cursor?: string | null;
   limit?: number | null;
   status?: $Enums.BOOKING_LINK_STATUS | "ALL";
+  /** One instant for both the filter and each row's effectiveStatus. */
+  now?: Date;
 }) {
   const take = limit ?? 20;
 
+  /**
+   * Keyset, not Prisma's `cursor` + `skip: 1`.
+   *
+   * `cursor` finds the cursor row and skips ONE row after it — which only works
+   * while that row still matches the WHERE. Under "Active" it stops matching
+   * the moment its `expiresAt` passes (every page evaluates a fresh `now`), and
+   * `skip: 1` then discards the first row that does match: one live link
+   * silently missing from the list. Seeking past (createdAt, id) needs nothing
+   * from the cursor row except its position, so a row that has since changed
+   * filter, or been paid, cannot shift the page. The wire format is unchanged:
+   * the cursor is still the last row's id.
+   */
+  let after: Prisma.BookingLinkWhereInput | undefined;
+  if (cursor) {
+    const from = await db.bookingLink.findUnique({
+      where: { id: cursor },
+      select: { createdAt: true },
+    });
+    // The cursor row was deleted: nothing can be placed after it reliably.
+    if (!from) return { items: [], nextCursor: undefined };
+    after = {
+      OR: [
+        { createdAt: { lt: from.createdAt } },
+        { createdAt: from.createdAt, id: { lt: cursor } },
+      ],
+    };
+  }
+  const statusWhere = bookingLinkStatusWhere(status, now);
+
   const rows = await db.bookingLink.findMany({
     take: take + 1,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    where: status === "ALL" ? undefined : { status },
-    orderBy: { createdAt: "desc" },
+    where: { AND: [statusWhere ?? {}, after ?? {}] },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: {
       id: true,
       token: true,
       status: true,
       scheduleDay: true,
-  scheduleStartsAt: true,
-  scheduleEndsAt: true,
+      scheduleStartsAt: true,
+      scheduleEndsAt: true,
       paymentType: true,
       advancePercent: true,
       quotedTotalPaise: true,
@@ -273,10 +345,13 @@ export async function listBookingLinks({
   });
 
   const hasMore = rows.length > take;
-  const items = hasMore ? rows.slice(0, take) : rows;
+  const page = hasMore ? rows.slice(0, take) : rows;
 
   return {
-    items,
-    nextCursor: hasMore ? items[items.length - 1]?.id : undefined,
+    items: page.map((row) => ({
+      ...row,
+      effectiveStatus: effectiveBookingLinkStatus(row.status, row.expiresAt, now),
+    })),
+    nextCursor: hasMore ? page[page.length - 1]?.id : undefined,
   };
 }

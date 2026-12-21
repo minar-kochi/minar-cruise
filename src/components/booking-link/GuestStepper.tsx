@@ -37,6 +37,7 @@ export function GuestStepper({
   min = 0,
   max = 150,
   disabled,
+  announce = true,
 }: {
   label: string;
   hint?: string;
@@ -45,6 +46,12 @@ export function GuestStepper({
   min?: number;
   max?: number;
   disabled?: boolean;
+  /**
+   * Announce the new count to screen readers (a polite live region). The admin
+   * generator turns this off: its summary already announces the guests and
+   * the amount in one sentence, and two live regions talked over each other.
+   */
+  announce?: boolean;
 }) {
   const clamp = (n: number) => Math.max(min, Math.min(max, n));
   const atMin = disabled || value <= min;
@@ -77,7 +84,7 @@ export function GuestStepper({
 
         <span
           className="w-9 text-center text-base font-semibold tabular-nums"
-          aria-live="polite"
+          aria-live={announce ? "polite" : undefined}
           aria-label={`${label}: ${value}`}
         >
           {value}

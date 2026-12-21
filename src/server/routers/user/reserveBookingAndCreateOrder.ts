@@ -48,7 +48,9 @@ import { TRPCError } from "@trpc/server";
  *
  * The hold is released lazily — `seatConsumingBookingWhere` stops counting a
  * RESERVED row once `holdExpiresAt` passes — so an abandoned checkout frees its
- * seats with no sweep to fall behind.
+ * seats with no sweep to fall behind. Closing the Razorpay modal releases it
+ * early, through `user.releaseCheckoutHold`; the lapse is the fallback for a
+ * customer who closes the tab instead.
  */
 
 /**

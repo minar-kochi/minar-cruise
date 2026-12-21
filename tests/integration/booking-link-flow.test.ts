@@ -755,6 +755,179 @@ describe("a link that can no longer be used", () => {
 });
 
 // ---------------------------------------------------------------------------
+// admin.bookingLink.list: the status filter sees lazy expiry
+// ---------------------------------------------------------------------------
+
+/**
+ * Expiry is lazy (see the file header), so the admin list cannot filter on the
+ * stored enum alone. It used to: "Active" listed links whose `expiresAt` had
+ * passed (the row badge already said Expired), and "Expired" missed them. The
+ * filter and each row's `effectiveStatus` are now computed server-side against
+ * ONE `now`, with the same `<=` boundary `isBookingLinkExpired` uses.
+ */
+describe("admin.bookingLink.list", () => {
+  /** One sailing, four links in every state the filter has to tell apart. */
+  async function fourLinks() {
+    const schedule = await scheduleOn(DAY);
+    const issue = () =>
+      caller.admin.bookingLink.generate({
+        scheduleId: schedule.id,
+        paymentType: "ADVANCE",
+      });
+
+    const live = (await issue()).link;
+    const lapsed = (await issue()).link;
+    const swept = (await issue()).link;
+    const cancelled = (await issue()).link;
+
+    // Real past instants, not a faked clock: the filter runs in Postgres.
+    await db.bookingLink.update({
+      where: { id: lapsed.id },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    await db.bookingLink.update({
+      where: { id: swept.id },
+      data: { status: "EXPIRED" },
+    });
+    await caller.admin.bookingLink.cancel({ id: cancelled.id });
+
+    // Distinct createdAt, a minute apart: the list pages on createdAt, and four
+    // inserts can share a millisecond at TIMESTAMPTZ(3).
+    const t0 = Date.now();
+    const newestFirst = [live, lapsed, swept, cancelled];
+    for (let i = 0; i < newestFirst.length; i++) {
+      await db.bookingLink.update({
+        where: { id: newestFirst[i]!.id },
+        data: { createdAt: new Date(t0 - i * 60_000) },
+      });
+    }
+
+    return { live, lapsed, swept, cancelled };
+  }
+
+  const ids = (items: { id: string }[]) => items.map((i) => i.id).sort();
+
+  it("does not drop a link when the previous page's last one lapses in between", async () => {
+    // Three live links, newest first, one page each.
+    const schedule = await scheduleOn(DAY);
+    const issued = [];
+    for (let i = 0; i < 3; i++) {
+      issued.push(
+        (
+          await caller.admin.bookingLink.generate({
+            scheduleId: schedule.id,
+            paymentType: "ADVANCE",
+          })
+        ).link,
+      );
+    }
+    const t0 = Date.now();
+    for (let i = 0; i < issued.length; i++) {
+      await db.bookingLink.update({
+        where: { id: issued[i]!.id },
+        data: { createdAt: new Date(t0 - i * 60_000) },
+      });
+    }
+
+    const first = await caller.admin.bookingLink.list({
+      status: "ACTIVE",
+      limit: 1,
+    });
+    expect(first.items.map((i) => i.id)).toEqual([issued[0]!.id]);
+
+    // The cursor row lapses before "Load more". Prisma's cursor + skip:1 then
+    // skipped the NEXT live link, because the cursor row no longer matched.
+    await db.bookingLink.update({
+      where: { id: issued[0]!.id },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    });
+
+    const second = await caller.admin.bookingLink.list({
+      status: "ACTIVE",
+      limit: 1,
+      cursor: first.nextCursor,
+    });
+    expect(second.items.map((i) => i.id)).toEqual([issued[1]!.id]);
+  });
+
+  it("lists only links that can still be paid under Active", async () => {
+    const { live, lapsed } = await fourLinks();
+
+    const { items } = await caller.admin.bookingLink.list({ status: "ACTIVE" });
+
+    expect(ids(items)).toEqual([live.id]);
+    expect(items[0]?.effectiveStatus).toBe("ACTIVE");
+
+    // Listing never sweeps: the lapsed row is still ACTIVE in the table.
+    const row = await db.bookingLink.findUniqueOrThrow({
+      where: { id: lapsed.id },
+    });
+    expect(row.status).toBe("ACTIVE");
+  });
+
+  it("lists lazily lapsed ACTIVE links under Expired, beside swept ones", async () => {
+    const { lapsed, swept } = await fourLinks();
+
+    const { items } = await caller.admin.bookingLink.list({ status: "EXPIRED" });
+
+    expect(ids(items)).toEqual([lapsed.id, swept.id].sort());
+    for (const item of items) expect(item.effectiveStatus).toBe("EXPIRED");
+    // The stored status is passed through untouched next to the derived one.
+    expect(items.find((i) => i.id === lapsed.id)?.status).toBe("ACTIVE");
+  });
+
+  it("pages through Expired with the same cursor rules as every filter", async () => {
+    const { lapsed, swept } = await fourLinks();
+
+    const first = await caller.admin.bookingLink.list({
+      status: "EXPIRED",
+      limit: 1,
+    });
+    expect(first.items).toHaveLength(1);
+    expect(first.nextCursor).toBeDefined();
+
+    const second = await caller.admin.bookingLink.list({
+      status: "EXPIRED",
+      limit: 1,
+      cursor: first.nextCursor,
+    });
+    expect(second.items).toHaveLength(1);
+    expect(second.nextCursor).toBeUndefined();
+
+    expect(ids([...first.items, ...second.items])).toEqual(
+      [lapsed.id, swept.id].sort(),
+    );
+  });
+
+  it("shows every link under All, each with its effective status", async () => {
+    const { live, lapsed, swept, cancelled } = await fourLinks();
+
+    const { items } = await caller.admin.bookingLink.list({ status: "ALL" });
+    const byId = new Map(items.map((i) => [i.id, i.effectiveStatus]));
+
+    expect(byId.size).toBe(4);
+    expect(byId.get(live.id)).toBe("ACTIVE");
+    expect(byId.get(lapsed.id)).toBe("EXPIRED");
+    expect(byId.get(swept.id)).toBe("EXPIRED");
+    expect(byId.get(cancelled.id)).toBe("CANCELLED");
+  });
+
+  it("drops a link from Active as soon as its expiresAt has passed", async () => {
+    const { live } = await fourLinks();
+    await db.bookingLink.update({
+      where: { id: live.id },
+      data: { expiresAt: new Date(Date.now() - 1) },
+    });
+
+    const active = await caller.admin.bookingLink.list({ status: "ACTIVE" });
+    expect(active.items).toHaveLength(0);
+
+    const expired = await caller.admin.bookingLink.list({ status: "EXPIRED" });
+    expect(expired.items.map((i) => i.id)).toContain(live.id);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The timezone case
 // ---------------------------------------------------------------------------
 

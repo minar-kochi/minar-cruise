@@ -1,37 +1,33 @@
 "use client";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  AdminSection,
+  ErrorState,
+  FormField,
+  SaveBar,
+  SectionSkeleton,
+} from "@/components/admin/ui";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 import {
   BookingConfigValidator,
   TBookingConfigValidator,
 } from "@/lib/validators/BookingConfigValidator";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { FieldErrors, useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 
 export default function BookingConfigForm() {
   const utils = trpc.useUtils();
-  const { data, isLoading } =
+  const { data, isLoading, error, refetch, isRefetching } =
     trpc.admin.bookingConfig.getBookingConfig.useQuery();
 
   const {
     register,
     handleSubmit,
     reset,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<TBookingConfigValidator>({
     resolver: zodResolver(BookingConfigValidator),
     defaultValues: {
@@ -50,129 +46,114 @@ export default function BookingConfigForm() {
     });
   }, [data, reset]);
 
-  const { mutate: updateBookingConfig, isPending } =
-    trpc.admin.bookingConfig.updateBookingConfig.useMutation({
-      onMutate() {
-        toast.loading("Updating booking rules");
-      },
-      onError(error) {
-        toast.dismiss();
-        toast.error(error.message, { duration: 6000 });
-      },
-      async onSuccess() {
-        toast.dismiss();
-        toast.success("Booking rules updated — public pages revalidated");
-        await utils.admin.bookingConfig.getBookingConfig.invalidate();
-      },
-    });
+  const {
+    mutate: updateBookingConfig,
+    isPending,
+    error: saveError,
+  } = trpc.admin.bookingConfig.updateBookingConfig.useMutation({
+    onError(error) {
+      toast.error(error.message, { duration: 6000 });
+    },
+    async onSuccess() {
+      toast.success("Booking rules saved. Public pages refreshed.");
+      await utils.admin.bookingConfig.getBookingConfig.invalidate();
+    },
+  });
 
   if (isLoading) {
+    return <SectionSkeleton rows={3} />;
+  }
+
+  // Never show the form over the hard-coded defaults: saving them would
+  // silently overwrite the real settings.
+  if (error && !data) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="size-6 animate-spin" />
+      <div className="rounded-lg border bg-card">
+        <ErrorState
+          title="Couldn't load the booking rules"
+          description={error.message}
+          onRetry={() => refetch()}
+          retrying={isRefetching}
+        />
       </div>
     );
   }
 
   return (
     <form
-      className="mx-auto max-w-3xl space-y-6"
+      className="space-y-4"
       onSubmit={handleSubmit(
         (values) => updateBookingConfig(values),
         (formErrors: FieldErrors<TBookingConfigValidator>) => {
           console.warn("[booking-config] validation failed", formErrors);
-          toast.error(
-            "Please check the highlighted fields and try again.",
-            { duration: 5000 },
-          );
+          toast.error("Check the highlighted fields and try again.", {
+            duration: 5000,
+          });
         },
       )}
     >
-      <Card>
-        <CardHeader>
-          <CardTitle>Boat &amp; booking limits</CardTitle>
-          <CardDescription>
-            The defaults every package inherits. Per-package cut-offs live on
-            each package&rsquo;s Settings tab. Existing bookings are unaffected.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-5 sm:grid-cols-3">
-          <div>
-            <Label htmlFor="maxBoatSeat">Boat capacity (seats)</Label>
+      <AdminSection
+        title="Package defaults"
+        description="Every package uses these unless it sets its own. Existing bookings are unaffected."
+      >
+        {/* Three short numbers: one row from lg instead of a narrow column. */}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:items-start">
+          <FormField
+            id="maxBoatSeat"
+            label="Boat capacity"
+            suffix="seats"
+            help="Seats left is this minus bookings."
+            error={errors.maxBoatSeat?.message}
+          >
             <Input
-              id="maxBoatSeat"
               type="number"
-              className="mt-1.5"
+              inputMode="numeric"
+              className="w-28"
               {...register("maxBoatSeat", { valueAsNumber: true })}
             />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.maxBoatSeat,
-              })}
-            >
-              {errors.maxBoatSeat?.message}
-            </p>
-          </div>
+          </FormField>
 
-          <div>
-            <Label htmlFor="defaultMinLeadTimeHours">
-              Default booking closes (hours before)
-            </Label>
+          <FormField
+            id="defaultMinLeadTimeHours"
+            label="Booking closes"
+            suffix="hours before"
+            help="Before departure."
+            error={errors.defaultMinLeadTimeHours?.message}
+          >
             <Input
-              id="defaultMinLeadTimeHours"
               type="number"
+              inputMode="decimal"
               step="0.5"
-              className="mt-1.5"
+              className="w-28"
               {...register("defaultMinLeadTimeHours", { valueAsNumber: true })}
             />
-            <p className="mt-1 text-xs text-muted-foreground">
-              Used by any package that has not set its own.
-            </p>
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.defaultMinLeadTimeHours,
-              })}
-            >
-              {errors.defaultMinLeadTimeHours?.message}
-            </p>
-          </div>
+          </FormField>
 
-          <div>
-            <Label htmlFor="defaultMinNewBookingCount">
-              Default minimum guests
-            </Label>
+          <FormField
+            id="defaultMinNewBookingCount"
+            label="Minimum guests"
+            suffix="guests"
+            help="To open a new sailing on an unscheduled date."
+            error={errors.defaultMinNewBookingCount?.message}
+          >
             <Input
-              id="defaultMinNewBookingCount"
               type="number"
-              className="mt-1.5"
+              inputMode="numeric"
+              className="w-28"
               {...register("defaultMinNewBookingCount", {
                 valueAsNumber: true,
               })}
             />
-            <p className="mt-1 text-xs text-muted-foreground">
-              Used by any package that has not set its own.
-            </p>
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.defaultMinNewBookingCount,
-              })}
-            >
-              {errors.defaultMinNewBookingCount?.message}
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+          </FormField>
+        </div>
+      </AdminSection>
 
-      <Button type="submit" disabled={isPending} className="w-full">
-        {isPending ? (
-          <>
-            <Loader2 className="mr-2 size-4 animate-spin" />
-            Saving
-          </>
-        ) : (
-          "Save defaults"
-        )}
-      </Button>
+      <SaveBar
+        pending={isPending}
+        dirty={isDirty}
+        error={saveError?.message}
+        label="Save defaults"
+      />
     </form>
   );
 }

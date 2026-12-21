@@ -50,6 +50,10 @@
 #      2026-09-event-packages/003_drop_package_type.sql        drops what 002 read
 #      (BEFORE step 20, which would drop packageType first; also runs alone
 #      on a CONTRACTED database)
+#      2026-10-checkout-leads/001_lead_fields.sql             additive
+#      2026-10-checkout-leads/002_call_back.sql               additive
+#      2026-10-checkout-leads/003_call_list.sql               additive
+#      (also runs alone on a CONTRACTED database)
 #   20 catch-up to schema.prisma               picks up 2026-08-events-unique
 #   21 seed the BookingConfig singleton
 #   22 drift check                             must print nothing
@@ -98,6 +102,7 @@ SQLDIR="prisma/sql"
 TZDIR="$SQLDIR/2026-08-tz"
 DSDIR="$SQLDIR/2026-08-decouple-slots"
 EPDIR="$SQLDIR/2026-09-event-packages"
+CLDIR="$SQLDIR/2026-10-checkout-leads"
 EVDIR="$SQLDIR/2026-08-events-unique"
 BASELINE="$SQLDIR/baseline-2026-08.prisma"
 
@@ -362,6 +367,16 @@ event_package_steps() {
   sqlstep ep-003 "$EPDIR/003_drop_package_type.sql"
 }
 
+# The 2026-10 steps: additive only, so unlike the 2026-09 ones they do not care
+# whether they run before or after catchup-current. Called from the same two
+# places for the same reason; the ledger makes the second call a no-op.
+checkout_lead_steps() {
+  step "2026-10-checkout-leads"
+  sqlstep cl-001 "$CLDIR/001_lead_fields.sql"
+  sqlstep cl-002 "$CLDIR/002_call_back.sql"
+  sqlstep cl-003 "$CLDIR/003_call_list.sql"
+}
+
 # ---------------------------------------------------------------- state
 has_table()  { [[ "$(q "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='$1'")" != "0" ]]; }
 has_column() { [[ "$(q "SELECT count(*) FROM information_schema.columns WHERE table_name='$1' AND column_name='$2'")" != "0" ]]; }
@@ -409,7 +424,7 @@ if [[ "$STATE" == "EMPTY" ]]; then
     grn "  BookingConfig singleton seeded"
     for n in tz-000 tz-001 tz-backfill-1 tz-002-typos tz-backfill-2 tz-003 tz-004 \
              ev-001 catchup-baseline ds-001 ds-002 ds-003 ds-004 ds-006 catchup-current \
-             ep-000 ep-001 ep-002 ep-003; do
+             ep-000 ep-001 ep-002 ep-003 cl-001 cl-002 cl-003; do
       record "$n" "-" 'not applicable: database created at the current schema'
     done
     grn "  chain recorded as not-applicable for a fresh database"
@@ -535,6 +550,7 @@ if [[ "$STATE" != "EMPTY" && "$STATE" != "CONTRACTED" ]]; then
   sqlstep ds-006 "$DSDIR/006_contract.sql"
 
   event_package_steps
+  checkout_lead_steps
 
   step "Schema catch-up to the current schema.prisma"
   # Safe now: schedulePackage is gone and nothing downstream reads it. This is
@@ -551,6 +567,7 @@ fi
 # =====================================================================
 if [[ "$STATE" == "CONTRACTED" ]]; then
   event_package_steps
+  checkout_lead_steps
 fi
 
 # =====================================================================

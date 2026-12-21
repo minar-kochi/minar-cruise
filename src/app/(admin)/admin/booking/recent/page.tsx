@@ -1,7 +1,6 @@
 "use client";
 import { formatIstRange } from "@/lib/datetime";
 import { trpc } from "@/app/_trpc/client";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,16 +9,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { VIEW_BEFORE_PX } from "@/constants/config";
 import { TRPCError } from "@trpc/server";
 import {
@@ -29,188 +18,47 @@ import {
   formatIstDate,
 } from "@/lib/datetime";
 import {
-  EllipsisVertical,
   Eye,
+  Loader2,
   Mail,
-  Search,
-  Calendar,
-  Phone,
-  User,
-  Package,
-  Clock,
-  IndianRupee,
-  Users,
-  Filter,
+  MoreHorizontal,
   RefreshCw,
+  Search,
+  Ticket,
+  X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useMemo } from "react";
 import toast from "react-hot-toast";
 import { useInView } from "react-intersection-observer";
+import {
+  AdminPage,
+  DataCell,
+  DataRow,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  MobileCard,
+  ToneBadge,
+  type DataColumn,
+} from "@/components/admin/ui";
+import { formatRupees } from "@/components/admin/booking/money";
+import { cn } from "@/lib/utils";
 
-// Loading skeleton components
-const TableRowSkeleton = () => (
-  <TableRow>
-    <TableCell className="text-center">
-      <Skeleton className="h-4 w-8 mx-auto" />
-    </TableCell>
-    <TableCell>
-      <div className="space-y-2">
-        <Skeleton className="h-4 w-32" />
-        <Skeleton className="h-3 w-48 hidden sm:block" />
-      </div>
-    </TableCell>
-    <TableCell className="text-center">
-      <Skeleton className="h-4 w-20 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center hidden sm:table-cell">
-      <Skeleton className="h-6 w-24 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center">
-      <Skeleton className="h-4 w-24 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center hidden lg:table-cell">
-      <Skeleton className="h-4 w-32 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center hidden lg:table-cell">
-      <Skeleton className="h-4 w-16 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center hidden lg:table-cell">
-      <Skeleton className="h-4 w-20 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center">
-      <Skeleton className="h-4 w-24 mx-auto" />
-    </TableCell>
-    <TableCell className="text-center hidden lg:table-cell">
-      <Skeleton className="h-6 w-16 mx-auto" />
-    </TableCell>
-    <TableCell>
-      <Skeleton className="h-8 w-8" />
-    </TableCell>
-  </TableRow>
-);
+const PAGE_SIZE = 40;
 
-const MobileBookingCard = ({
-  booking,
-  index,
-  pageNum,
-  onResendEmail,
-  onViewBooking,
-}: any) => {
-  const formattedDate = formatIstDate(booking.createdAt ?? new Date(), "dateSlash");
-  const totalCount =
-    booking.numOfAdults + booking.numOfChildren + booking.numOfBaby;
-
-  // One instant pair, formatted once. The inherit-or-override question is
-  // answered at write time now, so there is nothing to resolve here.
-  const timeSlot = formatIstRange(
-    booking.schedule.startsAt,
-    booking.schedule.endsAt,
-  );
-
-  return (
-    <Card className="mb-4 hover:shadow-md transition-shadow">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg flex items-center gap-2">
-            <User className="h-4 w-4" />
-            {booking.user.name}
-          </CardTitle>
-          <Badge variant="outline" className="text-xs">
-            #{(pageNum + 1) * (index + 1)}
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div className="flex items-center gap-2">
-            <Mail className="h-3 w-3 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground truncate">
-              {booking.user.email}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Phone className="h-3 w-3 text-muted-foreground" />
-            <span className="font-medium">{booking.user.contact}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Calendar className="h-3 w-3 text-muted-foreground" />
-            <span>{formattedDate}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Users className="h-3 w-3 text-muted-foreground" />
-            <Badge variant="outline" className="text-xs">
-              {totalCount} guests
-            </Badge>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Package className="h-3 w-3 text-muted-foreground" />
-          <span className="font-medium text-sm">
-            {booking.schedule.Package?.title || "N/A"}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Clock className="h-3 w-3 text-muted-foreground" />
-          <span className="text-sm">{timeSlot}</span>
-        </div>
-
-        <div className="flex items-center justify-between pt-2 border-t">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-1">
-              <IndianRupee className="h-3 w-3 text-muted-foreground" />
-              <span className="text-sm font-medium">
-                ₹{booking.payment.advancePaid.toLocaleString()}
-              </span>
-              <span className="text-xs text-muted-foreground">advance</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="text-sm font-medium text-green-600">
-                ₹{booking.payment.totalAmount.toLocaleString()}
-              </span>
-              <span className="text-xs text-muted-foreground">total</span>
-            </div>
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                <EllipsisVertical size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem
-                onClick={() => onResendEmail(booking.id)}
-                className="cursor-pointer"
-              >
-                <Mail className="mr-2 h-4 w-4" />
-                Resend Email
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => onViewBooking(booking.scheduleId)}
-                className="cursor-pointer"
-              >
-                <Eye className="mr-2 h-4 w-4" />
-                View Booking
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
-        <Badge
-          variant={
-            booking.payment.modeOfPayment === "ONLINE" ? "default" : "secondary"
-          }
-          className="text-xs w-fit"
-        >
-          {booking.payment.modeOfPayment}
-        </Badge>
-      </CardContent>
-    </Card>
-  );
-};
+const COLUMNS: DataColumn[] = [
+  { key: "n", header: "#", className: "w-12", hideBelow: "lg" },
+  { key: "guest", header: "Guest" },
+  { key: "sailing", header: "Sailing", hideBelow: "lg" },
+  { key: "phone", header: "Phone", hideBelow: "md" },
+  { key: "guests", header: "Guests", align: "right", hideBelow: "sm" },
+  { key: "advance", header: "Advance", align: "right", hideBelow: "lg" },
+  { key: "total", header: "Total", align: "right" },
+  { key: "mode", header: "Paid via", hideBelow: "lg" },
+  { key: "booked", header: "Booked on", hideBelow: "md" },
+  { key: "actions", header: "Actions", srOnly: true, className: "w-12" },
+];
 
 export default function RecentBookingsPage() {
   const [input, setInputText] = useState("");
@@ -224,9 +72,10 @@ export default function RecentBookingsPage() {
     hasNextPage,
     refetch,
     isRefetching,
+    error,
   } = trpc.admin.booking.getRecentBookingsInfinity.useInfiniteQuery(
     {
-      limit: 40,
+      limit: PAGE_SIZE,
       search: debouncedSearch,
     },
     {
@@ -240,9 +89,9 @@ export default function RecentBookingsPage() {
     trpc.admin.booking.resendConfirmationEmail.useMutation({
       onSuccess(data, variables, context) {
         if (data.isAdminFailed) {
-          toast.error("Failed to send email to admin, but was sent user.");
+          toast.error("Sent to the guest, but the copy to the admin failed.");
         } else {
-          toast.success("Email sent successfully!");
+          toast.success("Confirmation email sent.");
         }
       },
       onError(error, variables, context) {
@@ -250,11 +99,11 @@ export default function RecentBookingsPage() {
           toast.error(error.message);
           return;
         }
-        toast.error("Failed to send email. Please try again.");
+        toast.error("Couldn't send the email. Try again.");
       },
     });
 
-  const { ref, inView } = useInView({
+  const { ref } = useInView({
     threshold: 0,
     rootMargin: `${VIEW_BEFORE_PX}px 0px`,
     onChange(inView, entry) {
@@ -267,7 +116,7 @@ export default function RecentBookingsPage() {
   const resendEmail = (bookingId: string) => {
     if (isResendingEmail) return;
 
-    const loadingToast = toast.loading("Sending email...");
+    const loadingToast = toast.loading("Sending email");
     resendEmailMutation(
       { bookingId },
       {
@@ -290,420 +139,299 @@ export default function RecentBookingsPage() {
     );
   }, [bookings]);
 
+  // One flat list, formatted once, rendered twice: table rows and phone cards.
+  const rows = useMemo(
+    () =>
+      bookings?.pages.flatMap((page, pageNum) =>
+        page.response.map((booking, index) => ({
+          booking,
+          key: `booking-${booking.id}-${index}`,
+          n: pageNum * PAGE_SIZE + index + 1,
+          bookedOn: formatIstDate(booking.createdAt ?? new Date(), "dateSlash"),
+          sailingDay: formatDayKey(
+            dayKeyOfDateColumn(booking.schedule.day ?? new Date()),
+            "dateSlash",
+          ),
+          totalCount:
+            booking.numOfAdults + booking.numOfChildren + booking.numOfBaby,
+          timeSlot: formatIstRange(
+            booking.schedule.startsAt,
+            booking.schedule.endsAt,
+          ),
+          packageTitle: booking.schedule.Package?.title || "No package",
+          mode: booking.payment?.modeOfPayment,
+        })),
+      ) ?? [],
+    [bookings],
+  );
+
+  const rowMenu = (booking: (typeof rows)[number]["booking"]) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          // 44px tap target on the phone card; the table's 32px from md.
+          className="size-11 md:size-8"
+          title="Booking actions"
+          aria-label={`Actions for ${booking.user.name}`}
+        >
+          <MoreHorizontal className="size-4" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuItem onClick={() => viewBooking(booking.scheduleId)}>
+          <Eye className="mr-2 size-4" aria-hidden />
+          Open sailing
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => resendEmail(booking.id)}
+          disabled={isResendingEmail}
+        >
+          <Mail className="mr-2 size-4" aria-hidden />
+          Resend confirmation email
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const isSearching = input !== debouncedSearch;
+  const hasRows = totalBookings > 0;
 
   return (
-    <div className=" mx-auto py-6 px-4 ">
-      {/* Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Recent Bookings</h1>
-          <p className="text-muted-foreground mt-1">
-            Manage and view your recent booking requests
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            disabled={isRefetching}
-            className="flex items-center gap-2"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${isRefetching ? "animate-spin" : ""}`}
+    <AdminPage
+      title="Recent bookings"
+      description="Online and offline bookings, newest first."
+      width="full"
+    >
+      <DataTable
+        caption="Recent bookings, newest first"
+        columns={COLUMNS}
+        bounded={false}
+        isLoading={isLoading}
+        skeletonRows={10}
+        cards={rows.map((row) => (
+          <MobileCard
+            key={row.key}
+            href={`/admin/booking/view/${row.booking.scheduleId}`}
+            label={`${row.booking.user.name}, open the ${row.sailingDay} sailing`}
+            title={row.booking.user.name}
+            meta={[
+              `${row.packageTitle}, ${row.sailingDay}, ${row.timeSlot}`,
+              `${row.booking.user.contact}, ${row.totalCount} ${row.totalCount === 1 ? "guest" : "guests"}`,
+              `Booked ${row.bookedOn}`,
+            ]}
+            status={
+              row.mode ? (
+                <ToneBadge tone={row.mode === "ONLINE" ? "info" : "neutral"}>
+                  {row.mode}
+                </ToneBadge>
+              ) : undefined
+            }
+            value={formatRupees(row.booking.payment?.totalAmount)}
+            menu={rowMenu(row.booking)}
+          />
+        ))}
+        error={
+          error && !bookings ? (
+            <ErrorState
+              title="Couldn't load recent bookings"
+              description={error.message}
+              onRetry={() => refetch()}
+              retrying={isRefetching}
             />
-            Refresh
-          </Button>
-        </div>
-      </div>
-
-      {/* Search Section */}
-      <Card className="mb-6">
-        <CardContent className="pt-6">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
+          ) : undefined
+        }
+        isEmpty={!hasRows}
+        empty={
+          input ? (
+            <EmptyState
+              icon={Search}
+              title={`No bookings match "${input}"`}
+              description="Check the spelling, or search by phone number or booking id instead."
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setInputText("")}
+                >
+                  Clear search
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Ticket}
+              title="No bookings yet"
+              description="Online bookings appear here once paid, and offline ones once added on a sailing."
+            />
+          )
+        }
+        toolbar={
+          <>
+            <div className="relative w-full sm:max-w-sm">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
               <Input
-                type="text"
+                type="search"
                 value={input}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder="Search by booking id, name, email, or phone number..."
-                className="pl-10 pr-4"
+                placeholder="Booking id, name, email or phone"
+                aria-label="Search bookings"
+                className="h-10 pl-8 pr-10 md:h-9"
               />
-              {isSearching && (
-                <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
-                  <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
-                </div>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Content Section */}
-      {isLoading ? (
-        <Card>
-          <CardContent className="p-0">
-            <div className="hidden md:block">
-              <Table>
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    <TableHead className="w-12 text-center">#</TableHead>
-                    <TableHead className="min-w-[200px]">Customer</TableHead>
-                    <TableHead className="text-center">Booking Date</TableHead>
-                    <TableHead className="text-center hidden sm:table-cell">
-                      Event Date
-                    </TableHead>
-                    <TableHead className="text-center">Package</TableHead>
-                    <TableHead className="text-center hidden lg:table-cell">
-                      Time Slot
-                    </TableHead>
-                    <TableHead className="text-center hidden lg:table-cell">
-                      Advance
-                    </TableHead>
-                    <TableHead className="text-center hidden lg:table-cell">
-                      Total
-                    </TableHead>
-                    <TableHead className="text-center">Contact</TableHead>
-                    <TableHead className="text-center hidden lg:table-cell">
-                      Payment
-                    </TableHead>
-                    <TableHead className="w-12"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <TableRowSkeleton key={i} />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-
-            {/* Mobile loading skeleton */}
-            <div className="md:hidden p-4 space-y-4">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Card key={i}>
-                  <CardHeader>
-                    <div className="flex justify-between items-center">
-                      <Skeleton className="h-5 w-32" />
-                      <Skeleton className="h-5 w-12" />
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-full" />
-                    </div>
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-4 w-1/2" />
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      ) : bookings &&
-        bookings.pages.length > 0 &&
-        bookings.pages[0].response.length > 0 ? (
-        <>
-          {/* Desktop Table View */}
-          <Card className="hidden md:block">
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader className="bg-muted/50">
-                    <TableRow>
-                      <TableHead className="w-12 text-center font-semibold">
-                        #
-                      </TableHead>
-                      <TableHead className="min-w-[200px] font-semibold">
-                        Customer
-                      </TableHead>
-                      <TableHead className="text-center font-semibold">
-                        Booking Date
-                      </TableHead>
-                      <TableHead className="text-center font-semibold hidden sm:table-cell">
-                        Event Date
-                      </TableHead>
-                      <TableHead className="text-center font-semibold">
-                        Package
-                      </TableHead>
-                      <TableHead className="text-center font-semibold hidden lg:table-cell">
-                        Time Slot
-                      </TableHead>
-                      <TableHead className="text-center font-semibold hidden lg:table-cell">
-                        Advance
-                      </TableHead>
-                      <TableHead className="text-center font-semibold hidden lg:table-cell">
-                        Total
-                      </TableHead>
-                      <TableHead className="text-center font-semibold">
-                        Contact
-                      </TableHead>
-                      <TableHead className="text-center font-semibold hidden lg:table-cell">
-                        Payment
-                      </TableHead>
-                      <TableHead className="w-12"></TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {bookings.pages.map((page, pageNum) =>
-                      page.response.map((booking, index) => {
-                        const formattedDate = formatIstDate(
-                          booking.createdAt ?? new Date(),
-                          "dateSlash",
-                        );
-                        const totalCount =
-                          booking.numOfAdults +
-                          booking.numOfChildren +
-                          booking.numOfBaby;
-
-                        const timeSlot = formatIstRange(
-                          booking.schedule.startsAt,
-                          booking.schedule.endsAt,
-                        );
-
-                        return (
-                          <TableRow
-                            key={`booking-${booking.id}-${index}`}
-                            className="hover:bg-muted/50 transition-colors"
-                          >
-                            <TableCell className="text-center font-medium">
-                              {pageNum * 40 + index + 1}
-                            </TableCell>
-
-                            <TableCell>
-                              <div className="space-y-1">
-                                <div className="font-medium">
-                                  {booking.user.name}
-                                </div>
-                                <div className="text-sm text-muted-foreground">
-                                  {booking.user.email}
-                                </div>
-                              </div>
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <Badge
-                                variant="outline"
-                                className="font-mono text-xs"
-                              >
-                                {formattedDate}
-                              </Badge>
-                            </TableCell>
-
-                            <TableCell className="text-center hidden sm:table-cell">
-                              <Badge
-                                variant="secondary"
-                                className="font-mono text-xs"
-                              >
-                                {formatDayKey(
-                                  dayKeyOfDateColumn(
-                                    booking.schedule.day ?? new Date(),
-                                  ),
-                                  "dateSlash",
-                                )}
-                              </Badge>
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <span className="font-medium">
-                                {booking.schedule.Package?.title || "N/A"}
-                              </span>
-                            </TableCell>
-
-                            <TableCell className="text-center hidden lg:table-cell">
-                              <Badge
-                                variant="outline"
-                                className="font-mono text-xs"
-                              >
-                                {timeSlot}
-                              </Badge>
-                            </TableCell>
-
-                            {/* A RESERVED hold has no Payments row yet, so
-                                nothing has been collected against it. */}
-                            <TableCell className="text-center hidden lg:table-cell">
-                              <span className="font-medium text-orange-600">
-                                ₹
-                                {(
-                                  booking.payment?.advancePaid ?? 0
-                                ).toLocaleString()}
-                              </span>
-                            </TableCell>
-
-                            <TableCell className="text-center hidden lg:table-cell">
-                              <span className="font-medium text-green-600">
-                                ₹
-                                {(
-                                  booking.payment?.totalAmount ?? 0
-                                ).toLocaleString()}
-                              </span>
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <div className="flex flex-col items-center gap-1">
-                                <span className="font-medium">
-                                  {booking.user.contact}
-                                </span>
-                                <Badge variant="outline" className="text-xs">
-                                  {totalCount} guests
-                                </Badge>
-                              </div>
-                            </TableCell>
-
-                            <TableCell className="text-center hidden lg:table-cell">
-                              <Badge
-                                variant={
-                                  booking.payment?.modeOfPayment === "ONLINE"
-                                    ? "default"
-                                    : "secondary"
-                                }
-                                className="text-xs"
-                              >
-                                {booking.payment?.modeOfPayment ??
-                                  EMPTY_DISPLAY}
-                              </Badge>
-                            </TableCell>
-
-                            <TableCell>
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 w-8 p-0 hover:bg-muted"
-                                  >
-                                    <EllipsisVertical size={16} />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  align="end"
-                                  className="w-48"
-                                >
-                                  <DropdownMenuItem
-                                    onClick={() => resendEmail(booking.id)}
-                                    className="cursor-pointer"
-                                    disabled={isResendingEmail}
-                                  >
-                                    <Mail className="mr-2 h-4 w-4" />
-                                    Resend Email
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      viewBooking(booking.scheduleId)
-                                    }
-                                    className="cursor-pointer"
-                                  >
-                                    <Eye className="mr-2 h-4 w-4" />
-                                    View Booking
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      }),
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Mobile Card View */}
-          <div className="md:hidden space-y-4">
-            {bookings.pages.map((page, pageNum) =>
-              page.response.map((booking, index) => (
-                <MobileBookingCard
-                  key={`mobile-booking-${booking.id}-${index}`}
-                  booking={booking}
-                  index={index}
-                  pageNum={pageNum}
-                  onResendEmail={resendEmail}
-                  onViewBooking={viewBooking}
+              {isSearching ? (
+                <Loader2
+                  className="absolute right-2.5 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+                  aria-label="Searching"
                 />
-              )),
-            )}
-          </div>
-        </>
-      ) : (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="w-16 h-16 bg-muted rounded-full flex items-center justify-center mb-4">
-              <Calendar className="h-8 w-8 text-muted-foreground" />
+              ) : input ? (
+                <button
+                  type="button"
+                  onClick={() => setInputText("")}
+                  aria-label="Clear search"
+                  className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              ) : null}
             </div>
-            <h3 className="text-lg font-semibold mb-2">No bookings found</h3>
-            <p className="text-muted-foreground mb-4 max-w-sm">
-              {input
-                ? `No bookings match your search "${input}". Try adjusting your search terms.`
-                : "No recent bookings to display. New bookings will appear here once created."}
-            </p>
-            {input && (
+            <div className="flex items-center gap-3">
+              {hasRows ? (
+                <span className="text-sm tabular-nums text-muted-foreground">
+                  {totalBookings} shown
+                </span>
+              ) : null}
               <Button
                 variant="outline"
-                onClick={() => setInputText("")}
-                className="flex items-center gap-2"
+                size="sm"
+                onClick={() => refetch()}
+                disabled={isRefetching}
               >
-                <RefreshCw className="h-4 w-4" />
-                Clear Search
+                <RefreshCw
+                  className={cn(
+                    "mr-1.5 size-4",
+                    isRefetching && "animate-spin",
+                  )}
+                  aria-hidden
+                />
+                Refresh
               </Button>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Infinite Scroll Trigger & Load More */}
-      {bookings &&
-        bookings.pages.length > 0 &&
-        bookings.pages[0].response.length > 0 && (
-          <div className="mt-8 flex flex-col items-center gap-4">
-            <div ref={ref} className="w-full h-2" />
-            {hasNextPage && (
-              <div className="flex flex-col gap-2 items-center justify-center">
+            </div>
+          </>
+        }
+        footer={
+          hasRows ? (
+            <div className="flex w-full flex-col items-center gap-2">
+              <div ref={ref} className="h-px w-full" aria-hidden />
+              {hasNextPage ? (
                 <Button
                   onClick={() => fetchNextPage()}
                   disabled={isFetchingNextPage}
                   variant="outline"
-                  className="flex items-center gap-2"
+                  size="sm"
                 >
                   {isFetchingNextPage ? (
                     <>
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                      Loading more...
+                      <Loader2
+                        className="mr-1.5 size-4 animate-spin"
+                        aria-hidden
+                      />
+                      Loading more
                     </>
                   ) : (
-                    <>
-                      <Package className="h-4 w-4" />
-                      Load More Bookings
-                    </>
+                    "Load more"
                   )}
                 </Button>
-                {totalBookings > 0 && (
-                  <Badge variant="secondary" className="hidden sm:inline-flex">
-                    {totalBookings} bookings
-                  </Badge>
-                )}
-              </div>
-            )}
-            {!hasNextPage && totalBookings > 0 && (
-              <div className="flex gap-2 flex-col items-center justify-center">
+              ) : (
                 <p className="text-sm text-muted-foreground">
-                  You&apos;ve reached the end of the list{" "}
+                  End of the list. {totalBookings} bookings.
                 </p>
-                {totalBookings > 0 && (
-                  <Badge variant="secondary" className="hidden sm:inline-flex">
-                    {totalBookings} bookings
-                  </Badge>
+              )}
+            </div>
+          ) : undefined
+        }
+      >
+        {rows.map(
+          ({
+            booking,
+            key,
+            n,
+            bookedOn,
+            sailingDay,
+            totalCount,
+            timeSlot,
+            packageTitle,
+            mode,
+          }) => (
+            <DataRow key={key}>
+              <DataCell
+                hideBelow="lg"
+                className="tabular-nums text-muted-foreground"
+              >
+                {n}
+              </DataCell>
+              <DataCell className="min-w-[12rem]">
+                <span className="block font-medium">{booking.user.name}</span>
+                <span className="block max-w-[16rem] truncate text-xs text-muted-foreground">
+                  {booking.user.email}
+                </span>
+                {/* Folded in for the columns hidden at this width. */}
+                <span className="block text-xs tabular-nums text-muted-foreground md:hidden">
+                  {booking.user.contact} · {totalCount} guests
+                </span>
+                <span className="block text-xs text-muted-foreground lg:hidden">
+                  {packageTitle}, {sailingDay}
+                </span>
+              </DataCell>
+              <DataCell hideBelow="lg">
+                <span className="block font-medium">{packageTitle}</span>
+                <span className="block whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                  {sailingDay}, {timeSlot}
+                </span>
+              </DataCell>
+              <DataCell
+                hideBelow="md"
+                className="whitespace-nowrap tabular-nums"
+              >
+                {booking.user.contact}
+              </DataCell>
+              <DataCell numeric hideBelow="sm">
+                {totalCount}
+              </DataCell>
+              {/* A RESERVED hold has no Payments row yet, so
+                    nothing has been collected against it. */}
+              <DataCell numeric hideBelow="lg">
+                {formatRupees(booking.payment?.advancePaid)}
+              </DataCell>
+              <DataCell numeric className="font-medium">
+                {formatRupees(booking.payment?.totalAmount)}
+              </DataCell>
+              <DataCell hideBelow="lg">
+                {mode ? (
+                  <ToneBadge tone={mode === "ONLINE" ? "info" : "neutral"}>
+                    {mode}
+                  </ToneBadge>
+                ) : (
+                  <span className="text-muted-foreground">{EMPTY_DISPLAY}</span>
                 )}
-              </div>
-            )}
-          </div>
+              </DataCell>
+              <DataCell
+                hideBelow="md"
+                className="whitespace-nowrap tabular-nums"
+              >
+                {bookedOn}
+              </DataCell>
+              <DataCell align="right" className="py-1">
+                {rowMenu(booking)}
+              </DataCell>
+            </DataRow>
+          ),
         )}
-    </div>
+      </DataTable>
+    </AdminPage>
   );
 }
 

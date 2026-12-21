@@ -1,18 +1,11 @@
 "use client";
+import { cn } from "@/lib/utils";
 import { convertScheduleDataDateToDateString } from "@/lib/helpers/organizedData";
 import { trpc } from "@/app/_trpc/client";
 import { Ban } from "lucide-react";
 import React, { useState } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { formatDayKey, formatIstMinutes } from "@/lib/datetime";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { formatDayKey, formatIstMinutesRange } from "@/lib/datetime";
+import { ConfirmDialog, DangerButton } from "@/components/admin/ui";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
@@ -34,8 +27,18 @@ import { scheduleTimeDraft } from "@/lib/features/schedule/selector";
  */
 export default function ScheduleBlockButton({
   wholeDay = false,
+  onInvalid,
+  onClosed,
+  size,
+  className,
 }: {
   wholeDay?: boolean;
+  /** Called instead of opening the confirm when the window has no times. */
+  onInvalid?: () => void;
+  /** After the closure is saved (the phone sheet closes on it). */
+  onClosed?: () => void;
+  size?: "sm" | "default";
+  className?: string;
 }) {
   const [open, isOpen] = useState(false);
   const date = useAppSelector((state) => state.schedule.date);
@@ -46,14 +49,15 @@ export default function ScheduleBlockButton({
   const { invalidate } = trpc.useUtils().admin.schedule.getSchedulesByDateOrNow;
   const dispatch = useAppDispatch();
 
+  const hasWindow = timer.startMinutes != null && timer.endMinutes != null;
   const windowLabel = wholeDay
     ? "the whole day"
     : timer.startMinutes != null && timer.endMinutes != null
-      ? `${formatIstMinutes(timer.startMinutes)} – ${formatIstMinutes(timer.endMinutes)}`
+      ? formatIstMinutesRange(timer.startMinutes, timer.endMinutes)
       : "the selected window";
 
   const router = useRouter();
-  const { mutate, isPending } =
+  const { mutateAsync } =
     trpc.admin.schedule.blockScheduleByDateAndStatus.useMutation({
       async onSuccess(data, variables, context) {
         await InvalidateScheduleInfinity(undefined, {
@@ -65,9 +69,9 @@ export default function ScheduleBlockButton({
         // day's list take it the same way a new sailing is taken.
         dispatch(setSyncDatabaseUpdatesScheduleCreation(keyed));
 
-        isOpen(false);
         router.refresh();
-        toast.success("Schedule is blocked.");
+        toast.success(wholeDay ? "Day closed." : "Closed for those hours.");
+        onClosed?.();
       },
       onError(error, variables, context) {
         toast.error(error.message);
@@ -82,65 +86,61 @@ export default function ScheduleBlockButton({
     // sent as an override. The server, which is not reading a clock input, has
     // no such ceiling.
     if (wholeDay) {
-      mutate({
+      return mutateAsync({
         ScheduleDate: date,
         overrideStartMinutes: null,
         overrideEndMinutes: null,
       });
-      return;
     }
 
     // `== null` not falsiness: 0 is midnight, a legal start for a closure.
     if (timer.startMinutes == null || timer.endMinutes == null) {
-      toast.error("Please set the window to close before blocking.");
+      toast.error("Set the hours to close first.");
       return;
     }
-    mutate({
+    return mutateAsync({
       ScheduleDate: date,
       overrideStartMinutes: timer.startMinutes,
       overrideEndMinutes: timer.endMinutes,
     });
   };
-  return (
-    <Dialog open={open} onOpenChange={isOpen}>
-      <DialogTrigger
-        className={buttonVariants({
-          variant: "outline",
-          className:
-            "w-full  gap-1 border-destructive border-2 text-destructive",
-        })}
-      >
-        <Ban className="h-4 w-4 text-red-600" />
-        <p className="text-red-600">
-          {wholeDay ? "Close the whole day" : "Close this window"}
-        </p>
-      </DialogTrigger>
 
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Block Schedule</DialogTitle>
-          <DialogDescription>
-            Are you sure to close {windowLabel} on {formatDayKey(date, "date")}?
-            Nothing can be booked or scheduled inside a closure.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex gap-1">
-          <Button
-            onClick={() => isOpen(false)}
-            className=""
-            variant={"secondary"}
-          >
-            Cancel
-          </Button>
-          <Button
-            disabled={isPending}
-            onClick={handleBlockButton}
-            variant={"destructive"}
-          >
-            Close {windowLabel} at {formatDayKey(date, "dayMonth")}{" "}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+  return (
+    <>
+      <DangerButton
+        type="button"
+        size={size}
+        className={cn("gap-1.5", className)}
+        onClick={() => {
+          if (!wholeDay && !hasWindow) {
+            onInvalid?.();
+            return;
+          }
+          isOpen(true);
+        }}
+      >
+        <Ban className="size-4" aria-hidden />
+        {/* Never "Close this window": inside a sheet it reads as "dismiss
+            this panel", when it actually shuts the boat for those hours. */}
+        {wholeDay ? "Close day" : "Close for these hours"}
+      </DangerButton>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={isOpen}
+        title={
+          wholeDay
+            ? `Close ${formatDayKey(date, "dateLongWeekday")} for the whole day?`
+            : `Close ${windowLabel} on ${formatDayKey(date, "dateLongWeekday")}?`
+        }
+        description={
+          wholeDay
+            ? "Nothing can be booked or scheduled on this date until you reopen it."
+            : "Nothing can be booked or scheduled inside this window until you reopen it."
+        }
+        confirmLabel={wholeDay ? "Close day" : "Close for these hours"}
+        pendingLabel="Closing"
+        onConfirm={handleBlockButton}
+      />
+    </>
   );
 }

@@ -1,96 +1,87 @@
 "use client";
 import { trpc } from "@/app/_trpc/client";
-import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { ConfirmDialog, DangerButton, ToneBadge } from "@/components/admin/ui";
 import { TSingularTGetPackageAllImage } from "@/db/data/dto/package";
-import { getPackageImageUseCaseToHumanized } from "@/lib/Data/manipulators/PackageManipulators";
-import { DialogDescription, DialogTitle } from "@radix-ui/react-dialog";
+import { Trash2 } from "lucide-react";
 import Image from "next/image";
 import toast from "react-hot-toast";
+import { IMAGE_USE_META } from "./packageLabels";
 
 export default function PackageImageCard({
   dbImage,
 }: {
   dbImage: TSingularTGetPackageAllImage;
 }) {
-  const { setData, invalidate } =
-    trpc.useUtils().admin.packages.getPackageImage;
-  const { mutate } = trpc.admin.packages.removeImage.useMutation({
-    onMutate() {
-      toast.loading("Removing Image");
-    },
-    onSuccess(data) {
-      toast.dismiss();
-      setData({ id: dbImage.packageId }, (isData) => {
-        if (!isData?.packageImage?.length) {
-          return null;
-        }
-        return {
-          title: isData.title,
-          packageImage: isData.packageImage.filter(
-            (fv) => fv.id !== dbImage.id,
-          ),
-        };
-      });
-      toast.success("Image has been removed");
-    },
-    onError() {
-      toast.error("Failed to remove Image");
-    },
-  });
+  const { setData } = trpc.useUtils().admin.packages.getPackageImage;
+  const { mutateAsync: removeImage } =
+    trpc.admin.packages.removeImage.useMutation({
+      onSuccess() {
+        setData({ id: dbImage.packageId }, (isData) => {
+          if (!isData?.packageImage?.length) {
+            return null;
+          }
+          return {
+            title: isData.title,
+            packageImage: isData.packageImage.filter(
+              (fv) => fv.id !== dbImage.id,
+            ),
+          };
+        });
+        toast.success("Image removed from the package.");
+      },
+      onError(error) {
+        toast.error(`Couldn't remove the image. ${error.message}`);
+      },
+    });
+
+  const use = IMAGE_USE_META[dbImage.ImageUse];
+  const alt = dbImage.image?.alt?.trim();
+
   return (
-    <div className="max-w-[320px] bg-accent border  rounded-md overflow-hidden p-2  relative   m-2">
-      <div className="relative  w-full h-full">
-        <div className="absolute max-w-[200px] rounded-md rounded-tl-sm bg-black/80 p-2  text-white font-medium">
-          {getPackageImageUseCaseToHumanized(dbImage.ImageUse)}
-        </div>
+    <li className="flex min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+      <div className="relative aspect-[4/3] bg-muted">
         <Image
-          alt={dbImage?.image?.alt ?? "/assets/world-map.png"}
-          src={dbImage?.image?.url ?? "/assets/world-map.png"}
-          width={350}
-          height={350}
-          className="w-full h-full rounded-md aspect-square object-cover  "
+          alt={alt ?? ""}
+          src={dbImage.image?.url ?? "/assets/world-map.png"}
+          fill
+          sizes="(min-width: 1024px) 240px, (min-width: 640px) 30vw, 50vw"
+          className="object-cover"
         />
       </div>
-
-      <p className="p-2">{dbImage.image.alt}</p>
-      <Dialog>
-        <DialogTrigger
-          className={buttonVariants({
-            variant: "destructive",
-            className: "w-full mt-2 ",
-          })}
-        >
-          Remove Image
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="text-destructive font-medium text-lg">
-              Delete Image
-            </DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete this Image ?
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex gap-2">
-            <DialogClose className={buttonVariants({ className: "w-full" })}>
-              Cancel
-            </DialogClose>
-            <Button
-              variant={"destructive"}
-              onClick={() => mutate({ id: dbImage.id })}
-            >
-              Delete
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
+      <div className="flex flex-1 flex-col gap-1.5 p-2">
+        <ToneBadge tone={use.tone} className="self-start">
+          {use.label}
+        </ToneBadge>
+        {alt ? (
+          <p
+            className="line-clamp-2 text-[0.8125rem] leading-5 text-muted-foreground"
+            title={alt}
+          >
+            {alt}
+          </p>
+        ) : (
+          <p className="text-[0.8125rem] leading-5 text-warning-text">
+            No alt text
+          </p>
+        )}
+        <ConfirmDialog
+          title={`Remove this ${use.label.toLowerCase()} image from the package?`}
+          description={
+            dbImage.ImageUse === "COMMON"
+              ? "It stops appearing on the package page. The file stays in the media library, so you can add it again."
+              : `The package will have no ${use.label} image until you add another. The file stays in the media library.`
+          }
+          confirmLabel="Remove image"
+          pendingLabel="Removing"
+          onConfirm={() => removeImage({ id: dbImage.id })}
+          trigger={
+            <DangerButton size="sm" className="mt-auto w-full">
+              <Trash2 className="mr-1.5 size-3.5" aria-hidden />
+              Remove
+            </DangerButton>
+          }
+        />
+      </div>
+    </li>
   );
 }

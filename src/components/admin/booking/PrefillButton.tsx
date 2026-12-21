@@ -2,10 +2,12 @@ import { Button } from "@/components/ui/button";
 import { TOfflineBookingFormSchema } from "@/lib/validators/offlineBookingValidator";
 import { UseFormSetValue } from "react-hook-form";
 import { faker } from "@faker-js/faker";
+import { FlaskConical } from "lucide-react";
 
 interface IPrefillButtonProps {
   setValue: UseFormSetValue<TOfflineBookingFormSchema>;
 }
+/** Development only (the form hides it in production). */
 export default function PrefillButton({ setValue }: IPrefillButtonProps) {
   function handlePrefill() {
     setValue("name", (() => faker.person.fullName())());
@@ -22,8 +24,11 @@ export default function PrefillButton({ setValue }: IPrefillButtonProps) {
   }
 
   return (
-    <Button variant={"link"} onClick={handlePrefill}>
-      <p className="font-bold text-xl text-blue-300">Prefill Random details</p>
+    // type="button": rendered inside the booking <form>, where a Button with no
+    // type submits — so prefilling also sent a random test booking.
+    <Button type="button" variant="outline" size="sm" onClick={handlePrefill}>
+      <FlaskConical className="mr-1.5 size-4" aria-hidden />
+      Fill with test data
     </Button>
   );
 }

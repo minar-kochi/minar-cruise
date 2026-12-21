@@ -1,10 +1,23 @@
+import { AdminPage, EmptyState } from "@/components/admin/ui";
+import { Button } from "@/components/ui/button";
+import { Ticket } from "lucide-react";
+import Link from "next/link";
+
+// Placeholder route: nothing links here yet. It used to render a hard-coded
+// sample id, which read like a real booking.
 export default function page({}) {
   return (
-    <div className="border">
-      <h1 className="text-3xl">Booking details</h1>
-      <label>
-        Booking Id:<span>1233222</span>
-      </label>
-    </div>
+    <AdminPage title="Booking details" width="form">
+      <EmptyState
+        icon={Ticket}
+        title="Open a booking from its sailing"
+        description="Booking details live on each sailing's booking list."
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/admin/booking">Bookings by sailing</Link>
+          </Button>
+        }
+      />
+    </AdminPage>
   );
 }

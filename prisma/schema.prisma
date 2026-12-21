@@ -121,6 +121,26 @@ model Booking {
   razorpayOrderId  String? @unique
   quotedTotalPaise Int?
 
+  /// When the customer closed the Razorpay modal unpaid and the hold was
+  /// released early (`user.releaseCheckoutHold`). NULL on a hold that lapsed on
+  /// its own — the customer left the page instead. Added by 2026-10-checkout-leads.
+  holdReleasedAt        DateTime? @db.Timestamptz(3)
+  /// What the bank or Razorpay said about the last failed attempt on this
+  /// order, read at release time. Tells the admin "their card was declined"
+  /// apart from "they changed their mind".
+  checkoutFailureReason String?   @db.Text
+
+  /// Admin follow-up on an abandoned checkout (Admin > Leads). NULL means
+  /// nobody has followed up yet. Added by 2026-10-checkout-leads.
+  leadStatus    LEAD_STATUS?
+  leadNote      String?      @db.Text
+  leadUpdatedAt DateTime?    @db.Timestamptz(3)
+  /// When to ring again after "no answer" or "call back". The lead leaves the
+  /// call queue until then and returns by itself. Added by 2026-10-checkout-leads/002.
+  followUpAt    DateTime?    @db.Timestamptz(3)
+  /// Calls logged against this lead (every "no answer" or "spoke to them").
+  callAttempts  Int          @default(0)
+
   /// NULLABLE since 2026-08-decouple-slots: a RESERVED booking has not been
   /// paid, so it has no Payments row yet. The webhook creates one on order.paid.
   /// (Production already had 42 Payments rows with no Booking, so payments
@@ -174,6 +194,60 @@ enum BOOKING_STATUS {
   /// — that is the entire point of it. Replaces writing "CLOSED" into
   /// `description` and hoping nothing parsed it.
   ADMIN_HOLD
+}
+
+/// Where an admin's follow-up on an abandoned checkout stands. Append-only, for
+/// the same reason as BOOKING_STATUS. "Not followed up yet" is NULL, not a
+/// member, so a new abandoned checkout needs no write to appear in the queue.
+enum LEAD_STATUS {
+  /// Spoke to them; they are deciding. Always paired with `followUpAt`.
+  CONTACTED
+  /// They booked, by phone, a booking link, or on the site.
+  CONVERTED
+  /// They said no. Takes the lead out of the call queue for good, as do
+  /// GAVE_UP and booking.
+  NOT_INTERESTED
+  /// No answer. NOT a dead end: always paired with `followUpAt`, and the lead
+  /// comes back to the call queue when that time arrives.
+  UNREACHABLE
+  /// Stopped trying after no response. Set by a person, never automatically.
+  GAVE_UP
+}
+
+/// Why a person was put on the call list from Admin > Customers. Append-only.
+enum CALL_SOURCE {
+  /// Tried to book and never did.
+  DROPPED_OUT
+  /// Has sailed before; invited back.
+  PAST_CUSTOMER
+}
+
+/// A person added to Admin > Leads by hand from Admin > Customers, as opposed to
+/// an abandoned checkout (whose follow-up lives on the Booking row itself).
+/// Carries the same follow-up fields, so both kinds are worked in one queue.
+/// Added by 2026-10-checkout-leads/003.
+model CallListEntry {
+  id     String @id @default(cuid())
+  /// Any one of the person's User rows: a person is the union of every User
+  /// sharing a phone number or email (see db/data/dto/people.ts).
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  source CALL_SOURCE
+  /// Why they are on the list, in words: the quick list or filter they came from.
+  reason String?     @db.Text
+
+  leadStatus    LEAD_STATUS?
+  leadNote      String?      @db.Text
+  leadUpdatedAt DateTime?    @db.Timestamptz(3)
+  followUpAt    DateTime?    @db.Timestamptz(3)
+  callAttempts  Int          @default(0)
+
+  /// The admin who added them (session user id).
+  createdBy String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
 }
 
 enum BOOKING_LINK_STATUS {
@@ -268,6 +342,7 @@ model User {
   email    String?
   contact  String?
   bookings Booking[]
+  callList CallListEntry[]
 
   @@index([email]) // For login/lookup by email
   @@index([contact]) // If used for contact-based lookups

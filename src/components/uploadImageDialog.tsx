@@ -30,7 +30,6 @@ const UploadBlogImage = () => {
   const [imagePreview, setImagePreview] = useState("");
 
   async function handleSubmit() {
-    toast.success("dasd");
     try {
       if (altText.length < 20) {
         toast.error("Please enter something Larger than 20");
@@ -78,7 +77,7 @@ const UploadBlogImage = () => {
           <DialogTitle>Upload Image</DialogTitle>
           <DialogDescription>
             Please add in
-            <span className="font-medium text-white"> Alt Tag&apos;s </span>a
+            <span className="font-medium text-foreground"> Alt Tag&apos;s </span>a
             descriptive text for SEO, as it will boost the image to linking the
             image to website
           </DialogDescription>

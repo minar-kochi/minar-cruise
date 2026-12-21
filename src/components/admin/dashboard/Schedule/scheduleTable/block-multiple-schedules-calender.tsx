@@ -3,24 +3,41 @@ import {
   addDaysToKey,
   addMonthsToKey,
   calendarDateToDayKey,
+  dayKeyToCalendarDate,
   endOfMonthKey,
+  formatDayKey,
   istToday,
   startOfMonthKey,
+  type IstDayKey,
 } from "@/lib/datetime";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
+import { ActionBar, ConfirmDialog, DangerButton } from "@/components/admin/ui";
 import { Calendar } from "@/components/ui/calendar";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
-import { Loader2 } from "lucide-react";
+import { Ban, LockOpen } from "lucide-react";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import InfoColorRepresentationContainer from "../block-schedule/InfoColorRepresentationContainer";
 
+const CLOSED_DAY = "text-danger line-through";
+const BUSY_DAY = "text-muted-foreground line-through";
+
+function daysInRange(from: IstDayKey, to: IstDayKey): number {
+  const ms =
+    dayKeyToCalendarDate(to).getTime() - dayKeyToCalendarDate(from).getTime();
+  return Math.round(ms / 86_400_000) + 1;
+}
+
 export default function BlockMultipleSchedulesCalender() {
+  // Two months side by side from sm; one on a phone, where two stack into a
+  // screen and a half and push the Close / Reopen buttons out of reach. The
+  // query below still covers both months, so paging forward is instant.
+  const twoMonths = useMediaQuery("(min-width: 640px)", { defaultValue: true });
   const [date, setDate] = useState<{
-    from: string;
-    to: string;
+    from: IstDayKey;
+    to: IstDayKey;
   }>({
     from: istToday(),
     to: addDaysToKey(istToday(), 10),
@@ -57,10 +74,10 @@ export default function BlockMultipleSchedulesCalender() {
     });
   }
 
-  const { mutate: unBlock } =
+  const { mutateAsync: unBlock } =
     trpc.admin.schedule.unBlockScheduleByDateRange.useMutation({
       onMutate() {
-        toast.loading("unBlocking...");
+        toast.loading("Reopening days");
       },
       onSuccess() {
         refetch({
@@ -68,7 +85,7 @@ export default function BlockMultipleSchedulesCalender() {
           toDate: visibleMonths.endMonth,
         });
         toast.dismiss();
-        toast.success("Successfully unblocked schedules!");
+        toast.success("Days reopened.");
       },
       onError(error) {
         toast.dismiss();
@@ -76,44 +93,53 @@ export default function BlockMultipleSchedulesCalender() {
       },
     });
   // trpc Mutation
-  const { mutate } = trpc.admin.schedule.blockScheduleByDateRange.useMutation({
-    onMutate() {
-      toast.loading("Blocking...");
-    },
-    onSuccess() {
-      refetch({
-        fromDate: visibleMonths.startMonth,
-        toDate: visibleMonths.endMonth,
-      });
-      toast.dismiss();
-      toast.success("Successfully blocked schedules!");
-    },
-    onError(error) {
-      toast.dismiss();
-      toast.error(error.message);
-    },
-  });
+  const { mutateAsync } =
+    trpc.admin.schedule.blockScheduleByDateRange.useMutation({
+      onMutate() {
+        toast.loading("Closing days");
+      },
+      onSuccess() {
+        refetch({
+          fromDate: visibleMonths.startMonth,
+          toDate: visibleMonths.endMonth,
+        });
+        toast.dismiss();
+        toast.success("Days closed.");
+      },
+      onError(error) {
+        toast.dismiss();
+        toast.error(error.message);
+      },
+    });
 
-  // Mutation handler
+  // Mutation handler. A promise keeps the confirm open until the server answers.
   function handleMutation() {
-    // console.log("client from and to date: ", { from: date.from, to: date.to });
-    mutate({ fromDate: date.from, toDate: date.to });
+    return mutateAsync({ fromDate: date.from, toDate: date.to });
   }
+
+  const rangeLabel =
+    date.from === date.to
+      ? formatDayKey(date.from, "dateLongWeekday")
+      : `${formatDayKey(date.from, "dateLong")} to ${formatDayKey(date.to, "dateLong")}`;
+  const count = daysInRange(date.from, date.to);
+  const countLabel = `${count} ${count === 1 ? "day" : "days"}`;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4" aria-busy={isLoading || undefined}>
       <Calendar
         initialFocus
         mode="range"
-        defaultMonth={new Date(date?.from)}
+        // Day keys become the cells the operator sees, not UTC midnights
+        // (`new Date(key)`), which land on the previous day west of UTC.
+        defaultMonth={dayKeyToCalendarDate(date.from)}
         selected={{
-          from: new Date(date.from),
-          to: new Date(date.to),
+          from: dayKeyToCalendarDate(date.from),
+          to: dayKeyToCalendarDate(date.to),
         }}
-        className=" bg-sidebar rounded-md"
-        classNames={{
-          button: "hover:bg-sidebar-primary hover:text-muted",
-          day_selected: "bg-sidebar-primary text-muted dark:text0-white ",
-        }}
+        className={cn(
+          "rounded-md border p-2 transition-opacity duration-150",
+          isLoading && "opacity-60",
+        )}
         onSelect={(selectedDate) => {
           setDate((prev) => {
             let to =
@@ -138,87 +164,99 @@ export default function BlockMultipleSchedulesCalender() {
             };
           });
         }}
-        numberOfMonths={2}
+        numberOfMonths={twoMonths ? 2 : 1}
         onMonthChange={handleMonthChange}
         disabled={(date) => {
           let currDate = new Date();
           let isPastDate = date < currDate;
           let isDisabledDate = ScheduleDays
-            ? ScheduleDays?.availableDates.includes(
-                calendarDateToDayKey(date),
-              )
+            ? ScheduleDays?.availableDates.includes(calendarDateToDayKey(date))
             : false;
           return isPastDate || isDisabledDate;
         }}
         components={{
           DayContent(props) {
-            const isBlocked = ScheduleDays?.blockedDates.some((day: string) =>
-              day === calendarDateToDayKey(props.date),
+            const key = calendarDateToDayKey(props.date);
+            const isBlocked = ScheduleDays?.blockedDates.some(
+              (day: string) => day === key,
             );
             const isAvailable = ScheduleDays?.availableDates.some(
-              (day: string) =>
-                day === calendarDateToDayKey(props.date),
+              (day: string) => day === key,
             );
             return (
               <span
-                className={cn("relative", {
-                  "text-red-600 line-through": isBlocked,
-                  "text-green-600 line-through": isAvailable,
+                className={cn({
+                  [CLOSED_DAY]: isBlocked,
+                  [BUSY_DAY]: isAvailable,
                 })}
               >
-                {isLoading ? (
-                  <Loader2 className="absolute left-0 top-0 animate-spin w-full h-full" />
-                ) : null}
                 {props.date.getDate()}
+                {isBlocked ? <span className="sr-only">, closed</span> : null}
+                {isAvailable ? (
+                  <span className="sr-only">, has a departure</span>
+                ) : null}
               </span>
             );
           },
         }}
       />
-      <div className="flex">
+
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
         <InfoColorRepresentationContainer
-          colorRepresentation={{
-            colorRepresentationContentClassName:
-              "line-through text-green-600 w-fit  rounded-lg",
-            colorRepresentationContent: "12",
-          }}
-          previewMessage={{
-            previewMessageContent: ": Contains at least one ongoing schedule",
-          }}
-          enableTooltip
-          toolTip={{
-            toolTipContent:
-              "The date cannot be blocked until the admin removes the schedule",
-            toolTipContentClassName: "",
-          }}
+          sampleClassName={CLOSED_DAY}
+          description="Closed"
         />
         <InfoColorRepresentationContainer
-          colorRepresentation={{
-            colorRepresentationContentClassName:
-              "line-through text-red-600 w-fit rounded-lg",
-            colorRepresentationContent: "22",
-          }}
-          previewMessage={{
-            previewMessageContent: "Contains completely blocked schedule",
-          }}
-          enableTooltip
-          toolTip={{
-            toolTipContent: "Represents the date which are completely blocked",
-            toolTipContentClassName: "",
-          }}
+          sampleClassName={BUSY_DAY}
+          description="Has a departure, can't be closed"
         />
+        {isLoading ? (
+          <span className="text-sm text-muted-foreground">
+            Loading closed days
+          </span>
+        ) : null}
       </div>
-      <div className="flex gap-2">
-        <Button className="w-full" onClick={handleMutation}>
-          Block Dates
-        </Button>
-        <Button
-          className="w-full"
-          onClick={() => unBlock({ fromDate: date.from, toDate: date.to })}
-        >
-          Unblock Dates
-        </Button>
-      </div>
+
+      <p className="text-sm">
+        <span className="text-muted-foreground">Selected: </span>
+        <span className="font-medium tabular-nums">{rangeLabel}</span>
+        <span className="text-muted-foreground"> ({countLabel})</span>
+      </p>
+
+      {/* The dialog's job is closing days, so Close is the primary slot:
+          last in the row, first on a phone. Both still confirm first. */}
+      <ActionBar
+        secondary={
+          <ConfirmDialog
+            trigger={
+              <DangerButton type="button" className="gap-1.5">
+                <LockOpen className="size-4" aria-hidden />
+                Reopen days
+              </DangerButton>
+            }
+            title={`Reopen ${rangeLabel}?`}
+            description={`Their closures are removed, so the ${countLabel} can be booked and scheduled again. Every day in the range must already be closed.`}
+            confirmLabel={`Reopen ${countLabel}`}
+            pendingLabel="Reopening"
+            onConfirm={() => unBlock({ fromDate: date.from, toDate: date.to })}
+          />
+        }
+        primary={
+          <ConfirmDialog
+            trigger={
+              <DangerButton type="button" className="gap-1.5">
+                <Ban className="size-4" aria-hidden />
+                Close days
+              </DangerButton>
+            }
+            title={`Close ${rangeLabel}?`}
+            description={`Nothing can be booked or scheduled on these ${countLabel} until you reopen them. Refused if any of them has a departure.`}
+            confirmLabel={`Close ${countLabel}`}
+            pendingLabel="Closing"
+            onConfirm={handleMutation}
+          />
+        }
+      />
     </div>
   );
 }

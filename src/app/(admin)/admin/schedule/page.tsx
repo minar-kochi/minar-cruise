@@ -1,31 +1,32 @@
-import { DataTableDemo } from "@/components/admin/dashboard/Schedule/ScheduleTable";
-import { Suspense } from "react";
-import ScheduleSelectorLoader from "@/components/admin/dashboard/Schedule/Loader/ScheduleSelectorLoader";
-import ScheduleTable from "@/components/admin/dashboard/Schedule/scheduleTable/schedule-table";
-import { trpc } from "@/app/_trpc/client";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
-import OpenScheduleButton from "@/components/admin/dashboard/Schedule/OpenScheduleButton";
+import Link from "next/link";
+import { List } from "lucide-react";
 import ScheduleBar from "@/container/admin/schedule/ScheduleContainer";
-import ScheduleDownloadButton from "@/components/admin/dashboard/Schedule/scheduleTable/ScheduleDownloadButton";
-import HeaderTitleDescription from "@/components/admin/elements/headerTitleDescription";
+import BlockMultipleSchedulesButton from "@/components/admin/dashboard/Schedule/block-multiple-schedules-button";
+import { AdminPage } from "@/components/admin/ui";
+import { buttonVariants } from "@/components/ui/button";
 
 export default async function ScheduleAdminPage() {
   return (
-    <main className="">
-      <HeaderTitleDescription
-        title="Schedule Page"
-        description="Manage and add schedules effortlessly. View existing schedules, create
-          or update time slots, and select packages for various events like
-          breakfast, lunch, and more."
-      />
-      <div className=" lg:grid">
-        <div className="px-2">
-          <div className=" px-2  group schedule-page">
-            <ScheduleBar />
-          </div>
-        </div>
-      </div>
-    </main>
+    <AdminPage
+      title="Schedule"
+      description="Pick a day to add, change or close its sailings. Times are IST."
+      width="full"
+      // Room under the last sailing for the floating Add departure button.
+      className="max-lg:pb-24"
+      actions={
+        <>
+          <Link
+            href="/admin/schedule/view"
+            className={buttonVariants({ variant: "outline", className: "gap-1.5" })}
+          >
+            <List className="size-4" aria-hidden />
+            All sailings
+          </Link>
+          <BlockMultipleSchedulesButton />
+        </>
+      }
+    >
+      <ScheduleBar variant="page" />
+    </AdminPage>
   );
 }

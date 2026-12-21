@@ -60,6 +60,33 @@ const config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Admin-only semantic tones. Defined solely in src/app/(admin)/globals.css;
+        // the public stylesheet never sets these variables and never uses these names.
+        brand: {
+          DEFAULT: "hsl(var(--brand-text) / <alpha-value>)",
+          subtle: "hsl(var(--brand-subtle) / <alpha-value>)",
+          "subtle-foreground":
+            "hsl(var(--brand-subtle-foreground) / <alpha-value>)",
+        },
+        danger: {
+          DEFAULT: "hsl(var(--danger-text) / <alpha-value>)",
+          subtle: "hsl(var(--danger-subtle) / <alpha-value>)",
+        },
+        success: {
+          DEFAULT: "hsl(var(--success) / <alpha-value>)",
+          text: "hsl(var(--success-text) / <alpha-value>)",
+          subtle: "hsl(var(--success-subtle) / <alpha-value>)",
+        },
+        warning: {
+          DEFAULT: "hsl(var(--warning) / <alpha-value>)",
+          text: "hsl(var(--warning-text) / <alpha-value>)",
+          subtle: "hsl(var(--warning-subtle) / <alpha-value>)",
+        },
+        info: {
+          DEFAULT: "hsl(var(--info) / <alpha-value>)",
+          text: "hsl(var(--info-text) / <alpha-value>)",
+          subtle: "hsl(var(--info-subtle) / <alpha-value>)",
+        },
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",

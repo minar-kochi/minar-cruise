@@ -1,13 +1,12 @@
 "use client";
+import { useId } from "react";
 import { TExcludedOrganizedPackageData } from "@/Types/packages/package";
-import ScheduleButtonWrapper from "./ScheduleButtonWrapper";
-import React from "react";
+import { FormField } from "@/components/admin/ui";
 import ScheduleSelect from "./ScheduleSelect";
 import ScheduleTimeRange from "./ExclusiveScheduleTime";
 import { useAppSelector } from "@/hooks/adminStore/reducer";
-import { SelectPackageById } from "@/lib/features/Package/selector";
+import { DefaultMergedSchedule } from "@/lib/features/schedule/selector";
 import { formatIstRange } from "@/lib/datetime";
-import { cn } from "@/lib/utils";
 
 /**
  * Still the key of a PACKAGE group — `PACKAGE_CATEGORY` is untouched, and the
@@ -45,46 +44,60 @@ export function describeSailing(
 }
 
 /**
- * One card: one of the day's departures, or the composer for a new one.
- *
- * There used to be five of these on screen at all times, one per slot, whether
- * or not the date had anything in them. The day's list drives them now, so a
- * card exists because a sailing exists.
+ * The fields that describe one departure: package, departs, returns. Used by
+ * the inline editor of a saved sailing and by the "Add a departure" composer
+ * (`scheduleId === null`).
  */
-export default function ScheduleSelector({ scheduleId }: TSailingProps) {
-  const sailing = useAppSelector((state) =>
-    state.schedule.currentDateSchedule.find((row) => row.id === scheduleId),
+export default function ScheduleSelector({
+  scheduleId,
+  errors = {},
+  mode = "departure",
+  inline = false,
+}: TSailingProps & {
+  /** Which empty fields to mark, once the operator has tried to act on them. */
+  errors?: { package?: boolean; times?: boolean };
+  /** A closure has no package: only the hours it covers. */
+  mode?: "departure" | "closure";
+  /** Package beside the times from `md` (a saved sailing's editor in the wide list). */
+  inline?: boolean;
+}) {
+  const merged = useAppSelector((state) =>
+    DefaultMergedSchedule(state, scheduleId),
   );
-  const packageDetails = useAppSelector((state) =>
-    SelectPackageById(state, sailing?.packageId),
-  );
-
-  const isClosure = sailing?.scheduleStatus === "BLOCKED";
-  const label = describeSailing(sailing, packageDetails?.title);
+  // The composer (no id yet) can be mounted twice — page panel and Quick
+  // schedule sheet — so its field ids must be unique per instance.
+  const instanceId = useId();
+  const domId = scheduleId ?? `new-departure${instanceId}`;
 
   return (
     <div
-      className={cn(
-        "my-2 transition-all duration-500 ease-in-out",
-        isClosure ? "opacity-90" : "",
-      )}
+      className={
+        inline
+          ? "space-y-4 md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0"
+          : "space-y-4"
+      }
     >
-      <label htmlFor="" className="my-0.5">
-        {label}
-      </label>
-      <div className="flex gap-2">
-        <ScheduleSelect
-          key={`ScheduleSelect-select-box-${scheduleId ?? "new"}`}
-          scheduleId={scheduleId}
-        />
-      </div>
-      <div className="my-2">
-        {/* A closure's window is fixed once written — retiming it would be a
-            different closure — so the inputs are shown read-only rather than
-            hidden, because the window is the only thing naming the row. */}
-        <ScheduleTimeRange scheduleId={scheduleId} disabled={isClosure} />
-      </div>
-      <ScheduleButtonWrapper scheduleId={scheduleId} label={label} />
+      {mode === "closure" ? null : (
+      <FormField
+        id={`${domId}-package`}
+        label="Package"
+        help={
+          scheduleId === null
+            ? "Its usual times fill in below. Change them for a one-off sailing."
+            : undefined
+        }
+        error={
+          errors.package && !merged.packageId ? "Choose a package." : undefined
+        }
+      >
+        <ScheduleSelect scheduleId={scheduleId} />
+      </FormField>
+      )}
+      <ScheduleTimeRange
+        scheduleId={scheduleId}
+        showErrors={errors.times}
+        mode={mode}
+      />
     </div>
   );
 }

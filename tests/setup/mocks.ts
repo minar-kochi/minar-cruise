@@ -53,11 +53,30 @@ const holder = vi.hoisted(() => {
     messageId: "test",
   }));
 
-  return { ordersCreate, sendConfirmationEmail, sendNodeMailerEmail };
+  // No payments by default: the customer opened the modal and closed it.
+  const ordersFetchPayments = vi.fn(
+    async (_orderId: string): Promise<{
+      entity: string;
+      count: number;
+      items: { id: string; status: string }[];
+    }> => ({ entity: "collection", count: 0, items: [] }),
+  );
+
+  return {
+    ordersCreate,
+    ordersFetchPayments,
+    sendConfirmationEmail,
+    sendNodeMailerEmail,
+  };
 });
 
 vi.mock("@/lib/helpers/RazorPay", () => ({
-  $RazorPay: { orders: { create: holder.ordersCreate } },
+  $RazorPay: {
+    orders: {
+      create: holder.ordersCreate,
+      fetchPayments: holder.ordersFetchPayments,
+    },
+  },
 }));
 
 vi.mock("@/lib/helpers/resend", () => ({
@@ -78,7 +97,18 @@ export const razorpayMock = {
   lastOrderOptions: (): OrderOptions | undefined =>
     holder.ordersCreate.mock.calls.at(-1)?.[0],
   callCount: () => holder.ordersCreate.mock.calls.length,
-  reset: () => holder.ordersCreate.mockClear(),
+  /** `orders.fetchPayments`, read by `releaseCheckoutHold`. */
+  fetchPayments: holder.ordersFetchPayments,
+  reset: () => {
+    holder.ordersCreate.mockClear();
+    // mockReset also drops a per-test mockResolvedValue / mockRejectedValue.
+    holder.ordersFetchPayments.mockReset();
+    holder.ordersFetchPayments.mockImplementation(async () => ({
+      entity: "collection",
+      count: 0,
+      items: [],
+    }));
+  },
 };
 
 export const mailMock = {

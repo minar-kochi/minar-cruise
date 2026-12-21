@@ -1,28 +1,41 @@
 "use client";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  AdminSection,
+  FormError,
+  FormField,
+  SectionSkeleton,
+} from "@/components/admin/ui";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn, formatPrice } from "@/lib/utils";
+import { formatPrice } from "@/lib/utils";
 import {
   PackageDetailsValidator,
   TPackageDetailsValidator,
 } from "@/lib/validators/PackageContentValidator";
 import { istMinutesFromInput, istMinutesToInput } from "@/lib/datetime";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
-import { useEffect } from "react";
-import { Controller, FieldError, FieldErrors, useForm } from "react-hook-form";
-import toast from "react-hot-toast";
+import { useEffect, useMemo } from "react";
+import { Controller, useForm, type FieldErrors } from "react-hook-form";
+import { returnTimeHelp } from "./packageLabels";
+import {
+  DurationPresets,
+  PackageTabError,
+  RUPEE_INPUT,
+} from "./PackageFormParts";
+import {
+  useEditorSection,
+  usePackageEditorActions,
+  type SectionSave,
+} from "./PackageEditorContext";
+
+function firstErrorMessage(errors: FieldErrors<TPackageDetailsValidator>) {
+  const first = Object.values(errors).find(
+    (e) => typeof e?.message === "string",
+  );
+  return (first?.message as string | undefined) ?? "Check the highlighted fields.";
+}
 
 export default function PackageDetailsForm({
   packageId,
@@ -30,7 +43,14 @@ export default function PackageDetailsForm({
   packageId: string;
 }) {
   const utils = trpc.useUtils();
-  const { data, isLoading } = trpc.admin.packages.getPackageContent.useQuery({
+  const actions = usePackageEditorActions();
+  const {
+    data,
+    isLoading,
+    error: loadError,
+    refetch,
+    isRefetching,
+  } = trpc.admin.packages.getPackageContent.useQuery({
     id: packageId,
   });
 
@@ -39,7 +59,10 @@ export default function PackageDetailsForm({
     register,
     handleSubmit,
     reset,
-    formState: { errors },
+    watch,
+    getValues,
+    setValue,
+    formState: { errors, dirtyFields },
   } = useForm<TPackageDetailsValidator>({
     resolver: zodResolver(PackageDetailsValidator),
     defaultValues: {
@@ -53,158 +76,206 @@ export default function PackageDetailsForm({
     },
   });
 
-  useEffect(() => {
-    if (!data) return;
-    // Every field the validator requires must appear here: `reset(values)`
-    // REPLACES form state rather than merging, so a field omitted becomes
-    // `undefined` and fails validation with no visible cause. The old
-    // fromTime/toTime pair was omitted exactly this way, which made the screen
-    // unsubmittable.
-    reset({
-      id: data.id,
-      title: data.title,
-      description: data.description,
-      // Stored in paise, edited in rupees.
-      adultPrice: formatPrice(data.adultPrice),
-      childPrice: formatPrice(data.childPrice),
-      duration: data.duration,
-      startMinutesIst: data.startMinutesIst,
-    });
-  }, [data, reset]);
+  // Only the columns this form edits. Every section reads the same query and
+  // every save invalidates it, so seeding from `data` itself meant saving
+  // Settings re-seeded this form and threw away its unsaved edits. Keyed on
+  // the serialised slice, the effect below runs only when THESE values change.
+  //
+  // Every field the validator requires must appear here: `reset(values)`
+  // REPLACES form state rather than merging, so a field omitted becomes
+  // `undefined` and fails validation with no visible cause.
+  const savedJson = data
+    ? JSON.stringify({
+        id: data.id,
+        title: data.title,
+        description: data.description,
+        // Stored in paise, edited in rupees.
+        adultPrice: formatPrice(data.adultPrice),
+        childPrice: formatPrice(data.childPrice),
+        duration: data.duration,
+        startMinutesIst: data.startMinutesIst,
+      })
+    : null;
+  const saved = useMemo(
+    () =>
+      savedJson ? (JSON.parse(savedJson) as TPackageDetailsValidator) : null,
+    [savedJson],
+  );
 
-  const { mutate: updateDetails, isPending } =
-    trpc.admin.packages.updatePackageDetails.useMutation({
-      onError(error) {
-        toast.error(error.message, { duration: 6000 });
+  const dirty = Object.keys(dirtyFields).length > 0;
+
+  useEffect(() => {
+    if (!saved) return;
+    // A field the admin is mid-way through editing keeps their value; the
+    // rest follow the server (another admin's save, our own refetch).
+    const hasEdits =
+      JSON.stringify(getValues()) !== JSON.stringify(saved) &&
+      Object.keys(dirtyFields).length > 0;
+    reset(saved, hasEdits ? { keepDirtyValues: true } : undefined);
+    // dirtyFields is read, not reacted to: only a new server slice reseeds.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, reset, getValues]);
+
+  // Feed the preview card as the admin types.
+  useEffect(() => {
+    if (!actions) return;
+    const push = (v: {
+      title?: string;
+      adultPrice?: number;
+      startMinutesIst?: unknown;
+      duration?: number;
+    }) =>
+      actions.setPreview({
+        title: v.title ?? "",
+        adultPrice: Number.isFinite(v.adultPrice) ? Number(v.adultPrice) : 0,
+        startMinutesIst:
+          typeof v.startMinutesIst === "number" ? v.startMinutesIst : null,
+        duration: Number.isFinite(v.duration) ? Number(v.duration) : null,
+      });
+    if (saved) push(getValues());
+    const sub = watch((values) => push(values));
+    return () => sub.unsubscribe();
+  }, [actions, watch, getValues, saved]);
+
+  const {
+    mutateAsync: updateDetails,
+    isPending,
+    error: saveError,
+  } = trpc.admin.packages.updatePackageDetails.useMutation({
+    async onSuccess() {
+      await utils.admin.packages.getPackageContent.invalidate({
+        id: packageId,
+      });
+    },
+  });
+
+  const save: SectionSave = async () => {
+    let result: string | null = null;
+    await handleSubmit(
+      async (values) => {
+        try {
+          await updateDetails(values);
+          // Clean again, with what was just saved as the new baseline. If the
+          // admin kept typing while it saved, leave the form dirty instead.
+          if (JSON.stringify(getValues()) === JSON.stringify(values)) {
+            reset(values);
+          }
+        } catch (err) {
+          result = err instanceof Error ? err.message : "Save failed.";
+        }
       },
-      async onSuccess() {
-        toast.success("Package updated — public pages revalidated");
-        await utils.admin.packages.getPackageContent.invalidate({
-          id: packageId,
-        });
+      (formErrors) => {
+        result = firstErrorMessage(formErrors);
       },
-    });
+    )();
+    return result;
+  };
+
+  useEditorSection("details", { dirty, pending: isPending }, save);
+
+  const startMinutesIst = watch("startMinutesIst");
+  const duration = watch("duration");
+  const returnHelp = returnTimeHelp(startMinutesIst, duration);
+
+  if (loadError && !data) {
+    return (
+      <PackageTabError
+        title="Couldn't load this package's details"
+        message={loadError.message}
+        onRetry={() => refetch()}
+        retrying={isRefetching}
+      />
+    );
+  }
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="size-6 animate-spin" />
-      </div>
-    );
+    return <SectionSkeleton sections={2} rows={3} />;
   }
 
   return (
     <form
-      className="mx-auto max-w-2xl"
-      onSubmit={handleSubmit(
-        (values) => updateDetails(values),
-        (formErrors: FieldErrors<TPackageDetailsValidator>) => {
-          const first = Object.values(formErrors).find(
-            (e): e is FieldError => typeof e?.message === "string",
-          )?.message;
-          toast.error(first ?? "Please check the highlighted fields.", {
-            duration: 5000,
-          });
-        },
-      )}
+      className="space-y-4"
+      noValidate
+      // Enter in a field saves the whole page, like any form.
+      onSubmit={(e) => {
+        e.preventDefault();
+        void actions?.saveAll();
+      }}
     >
-      <Card>
-        <CardHeader>
-          <CardTitle>Package details</CardTitle>
-          <CardDescription>
-            Shown on the package page, the home carousel and search results.
-            Booking rules and visibility live on the Settings tab. Saving
-            refreshes the public pages straight away.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <input type="hidden" {...register("id")} />
+      <input type="hidden" {...register("id")} />
 
-          <div>
-            <Label htmlFor="title">Title</Label>
-            <Input id="title" className="mt-1.5" {...register("title")} />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.title,
-              })}
-            >
-              {errors.title?.message}
-            </p>
-          </div>
+      <AdminSection
+        title="About the package"
+        description="The title also appears on its cards across the site."
+      >
+        <div className="space-y-4">
+          <FormField id="title" label="Title" error={errors.title?.message}>
+            <Input autoComplete="off" {...register("title")} />
+          </FormField>
 
-          <div>
-            <Label htmlFor="description">Description</Label>
-            <Textarea
-              id="description"
-              rows={6}
-              className="mt-1.5"
-              {...register("description")}
-            />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.description,
-              })}
-            >
-              {errors.description?.message}
-            </p>
-          </div>
+          <FormField
+            id="description"
+            label="Description"
+            help="What guests do on board, what is served and anything they should know before booking."
+            error={errors.description?.message}
+          >
+            <Textarea rows={5} {...register("description")} />
+          </FormField>
+        </div>
+      </AdminSection>
 
+      <AdminSection
+        title="Price and timing"
+        description="Prices are per guest. Times are Kochi time (IST)."
+      >
+        <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="adultPrice">Adult price (₹)</Label>
+            <FormField
+              id="adultPrice"
+              label="Adult price"
+              prefix="₹"
+              help="The price printed on its cards."
+              error={errors.adultPrice?.message}
+            >
               <Input
-                id="adultPrice"
-                type="number"
-                step="0.01"
-                className="mt-1.5"
+                {...RUPEE_INPUT}
                 {...register("adultPrice", { valueAsNumber: true })}
               />
-              <p
-                className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                  hidden: !errors.adultPrice,
-                })}
-              >
-                {errors.adultPrice?.message}
-              </p>
-            </div>
-
-            <div>
-              <Label htmlFor="childPrice">Child price (₹)</Label>
+            </FormField>
+            <FormField
+              id="childPrice"
+              label="Child price"
+              prefix="₹"
+              error={errors.childPrice?.message}
+            >
               <Input
-                id="childPrice"
-                type="number"
-                step="0.01"
-                className="mt-1.5"
+                {...RUPEE_INPUT}
                 {...register("childPrice", { valueAsNumber: true })}
               />
-              <p
-                className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                  hidden: !errors.childPrice,
-                })}
-              >
-                {errors.childPrice?.message}
-              </p>
-            </div>
+            </FormField>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="startMinutesIst">Departs (IST)</Label>
-              {/*
-               * A native time input, so there is no format to get wrong. This
-               * replaced a free-text box whose "6:30:AM" had to match a regex
-               * exactly, and whose sibling "Returns" field was validated and
-               * then discarded by the router — `duration` below is, and always
-               * was, the sole source of the return time.
-               */}
-              <Controller
-                control={control}
-                name="startMinutesIst"
-                render={({ field }) => (
+            {/*
+             * A native time input, so there is no format to get wrong. This
+             * replaced a free-text box whose "6:30:AM" had to match a regex
+             * exactly, and whose sibling "Returns" field was validated and
+             * then discarded by the router: `duration` below is, and always
+             * was, the sole source of the return time.
+             */}
+            <Controller
+              control={control}
+              name="startMinutesIst"
+              render={({ field }) => (
+                <FormField
+                  id="startMinutesIst"
+                  label="Departs"
+                  suffix="IST"
+                  help="Changing it also moves every upcoming sailing that uses this usual time."
+                  error={errors.startMinutesIst?.message}
+                >
                   <Input
-                    id="startMinutesIst"
                     type="time"
-                    className="mt-1.5"
                     value={
                       field.value == null ? "" : istMinutesToInput(field.value)
                     }
@@ -213,49 +284,41 @@ export default function PackageDetailsForm({
                     }
                     onBlur={field.onBlur}
                   />
-                )}
-              />
-              <p
-                className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                  hidden: !errors.startMinutesIst,
-                })}
-              >
-                {errors.startMinutesIst?.message}
-              </p>
-            </div>
-
-            <div>
-              <Label htmlFor="duration">Duration (minutes)</Label>
-              <Input
+                </FormField>
+              )}
+            />
+            <div className="min-w-0">
+              <FormField
                 id="duration"
-                type="number"
-                step="15"
-                placeholder="120"
-                className="mt-1.5"
-                {...register("duration", { valueAsNumber: true })}
-              />
-              <p
-                className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                  hidden: !errors.duration,
-                })}
+                label="Duration"
+                suffix="min"
+                help={returnHelp ?? "How long the boat is out, in minutes."}
+                error={errors.duration?.message}
               >
-                {errors.duration?.message}
-              </p>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  step="15"
+                  className="tabular-nums"
+                  {...register("duration", { valueAsNumber: true })}
+                />
+              </FormField>
+              <DurationPresets
+                value={duration}
+                describedBy="duration-help"
+                onPick={(minutes) =>
+                  setValue("duration", minutes, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+              />
             </div>
           </div>
+        </div>
+      </AdminSection>
 
-          <Button type="submit" disabled={isPending} className="w-full">
-            {isPending ? (
-              <>
-                <Loader2 className="mr-2 size-4 animate-spin" />
-                Saving
-              </>
-            ) : (
-              "Save package details"
-            )}
-          </Button>
-        </CardContent>
-      </Card>
+      <FormError>{saveError?.message}</FormError>
     </form>
   );
 }

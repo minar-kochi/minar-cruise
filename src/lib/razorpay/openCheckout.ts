@@ -29,6 +29,12 @@ type TOpenCheckout = {
   onPaid: (bookingId: string) => void;
   onDismiss?: () => void;
   /**
+   * `user.releaseCheckoutHold`, called when the modal is closed unpaid so the
+   * seats go back on sale immediately rather than when the hold lapses. Passed
+   * in because this is a plain function and the tRPC mutation is a hook.
+   */
+  releaseHold?: (ids: { bookingId: string; orderId: string }) => void;
+  /**
    * The card was declined, or Razorpay could not be opened at all.
    *
    * Without this, both are indistinguishable from the customer changing their
@@ -96,6 +102,7 @@ export async function openRazorpayCheckout({
   description,
   onPaid,
   onDismiss,
+  releaseHold,
   onFailed,
 }: TOpenCheckout) {
   if (!(await waitForCheckoutScript())) {
@@ -126,7 +133,10 @@ export async function openRazorpayCheckout({
     theme: { color: "#e11d48" },
     handler: () => onPaid(bookingId),
     modal: {
-      ondismiss: onDismiss,
+      ondismiss: () => {
+        releaseHold?.({ bookingId, orderId: order.id });
+        onDismiss?.();
+      },
     },
   });
 

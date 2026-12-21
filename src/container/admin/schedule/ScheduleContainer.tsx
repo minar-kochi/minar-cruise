@@ -1,47 +1,56 @@
-import Bounded from "@/components/elements/Bounded";
 import React from "react";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import ScheduleDatePicker from "@/components/admin/dashboard/Schedule/ScheduleDatePicker";
+import ScheduleDayNav from "@/components/admin/dashboard/Schedule/ScheduleDayNav";
 import ScheduleSelectors from "@/components/admin/dashboard/Schedule/ScheduleSelectors";
-import ScheduleButtonInfo from "@/components/admin/dashboard/Schedule/ScheduleButtonInfo";
-import { Button, buttonVariants } from "@/components/ui/button";
-import toast from "react-hot-toast";
-import { trpc } from "@/app/_trpc/client";
-import Link from "next/link";
-import BlockMultipleSchedulesButton from "@/components/admin/dashboard/Schedule/block-multiple-schedules-button";
+import DepartureComposer from "@/components/admin/dashboard/Schedule/DepartureComposer";
+import { ScheduleDayProvider } from "@/components/admin/dashboard/Schedule/useScheduleDay";
 
-export default function ScheduleBar() {
+/**
+ * The day editor: date controls, the day's timetable, and the composer.
+ *
+ * `page` (the Schedule screen) sets the composer beside the timetable on wide
+ * screens so both stay in view. Below lg the composer is a floating "Add
+ * departure" button (AddDepartureFab) that opens it in a bottom sheet, so it
+ * takes no room in the page flow at all: the day's list starts right under
+ * the date controls.
+ *
+ * `sheet` (the quick schedule panel, opened from the sidebar or from "Add
+ * departure" on All sailings) is one column: date, then the composer, then
+ * the day's list. The composer comes before the list because adding is what
+ * the quick panel is opened for most, and a busy day's list would otherwise
+ * push it below the fold on a phone. The list stays underneath as the
+ * "what's already on this day" check before saving.
+ */
+export default function ScheduleBar({
+  variant = "page",
+}: {
+  variant?: "page" | "sheet";
+}) {
+  if (variant === "sheet") {
+    return (
+      <ScheduleDayProvider>
+        <div className="space-y-4">
+          <ScheduleDayNav />
+          <DepartureComposer variant="sheet" />
+          <ScheduleSelectors />
+        </div>
+      </ScheduleDayProvider>
+    );
+  }
+
   return (
-    <div className="w-full py-12 ">
-      <Card className="">
-        <CardHeader className="">
-          <CardTitle>Manage Schedule&apos;s</CardTitle>
-          <CardDescription>
-            Quickly add or update time and date schedules
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="w-full  ">
-          <div className="flex justify-between mt-2 ">
-            <div className="max-w-sm group-[.schedule-sheet]:w-full group-[.schedule-sheet]:max-w-full">
-              <p className="font-medium text-sm">Pick a date</p>
-              <ScheduleDatePicker />
-              <ScheduleButtonInfo />
-            </div>
-            <div className="gap-3 md:inline-flex hidden ">
-              <BlockMultipleSchedulesButton />
-            </div>
+    <ScheduleDayProvider>
+      <div className="space-y-4">
+        <ScheduleDayNav />
+        {/* No gap below lg: the composer's grid cell is empty there (its
+            trigger is position: fixed), and a gap would pad the list's end. */}
+        <div className="grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start lg:gap-4">
+          <ScheduleSelectors />
+          {/* top-16: under the 48px sticky admin header, not behind it. */}
+          <div className="lg:sticky lg:top-16">
+            <DepartureComposer variant="page" />
           </div>
-          <div className=" mx-auto left-0 right-0">
-            <ScheduleSelectors />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+        </div>
+      </div>
+    </ScheduleDayProvider>
   );
 }

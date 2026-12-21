@@ -1,9 +1,7 @@
 "use client";
 import Image from "next/image";
 
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useForm } from "react-hook-form";
 import {
   AdminLoginValidator,
@@ -13,10 +11,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import toast from "react-hot-toast";
 
 import { loginAction } from "@/app/Actions/login";
-import { useTransition } from "react";
-
-// export const description =
-//   "A login page with two columns. The first column has the login form with email and password. There's a Forgot your passwork link and a link to sign up if you do not have an account. The second column has a cover image.";
+import { useState, useTransition } from "react";
+import { FormError, FormField, SubmitButton } from "@/components/admin/ui";
+import { ShipIcon } from "lucide-react";
 
 export default function LoginComponent() {
   const { register, handleSubmit, reset, formState } =
@@ -24,8 +21,11 @@ export default function LoginComponent() {
       resolver: zodResolver(AdminLoginValidator),
     });
   const [isPending, startTransition] = useTransition();
+  // Mirrors the toast so the reason stays on screen while retyping.
+  const [failure, setFailure] = useState<string | null>(null);
 
   const handleLogin = async (formData: TAdminLoginValidator) => {
+    setFailure(null);
     try {
       startTransition(() => {
         loginAction(formData)
@@ -33,9 +33,10 @@ export default function LoginComponent() {
             if (data && "error" in data) {
               let error = data.error;
               if (!error) {
-                error = "Email or password is Invalid";
+                error = "Email or password is incorrect.";
               }
               toast.error(error);
+              setFailure(error);
             }
             if (data?.success) {
               reset();
@@ -44,61 +45,84 @@ export default function LoginComponent() {
           })
           .catch((err) => {
             console.log(err);
-            toast.error("Email or password is Invalid");
+            toast.error("Email or password is incorrect.");
+            setFailure("Email or password is incorrect.");
           });
       });
     } catch (error) {
-      toast.error("Email or password is Invalid");
+      toast.error("Email or password is incorrect.");
+      setFailure("Email or password is incorrect.");
     }
   };
+  const { errors } = formState;
   return (
-    <div className="w-full lg:grid lg:min-h-[600px] lg:grid-cols-2 xl:min-h-[800px]">
-      <div className="flex items-center justify-center py-12">
-        <div className="mx-auto grid w-[350px] gap-6">
-          <div className="grid gap-2 text-center">
-            <h1 className="text-3xl font-bold">Admin Login</h1>
-            <p className="text-balance text-muted-foreground">
-              Enter your email below to login to your account
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="flex flex-col px-4 py-6 sm:px-8">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <span className="grid size-8 place-items-center rounded-md bg-primary text-primary-foreground">
+            <ShipIcon className="size-4" aria-hidden />
+          </span>
+          Minar Cruise admin
+        </div>
+
+        <main className="flex flex-1 items-center">
+          <div className="w-full max-w-sm py-8">
+            <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Use your admin email and password.
             </p>
-          </div>
-          <form onSubmit={handleSubmit(handleLogin)} className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
+
+            <form
+              onSubmit={handleSubmit(handleLogin)}
+              className="mt-6 space-y-4"
+            >
+              <FormField
                 id="email"
-                type="text"
-                placeholder="m@example.com"
-                {...register("email")}
-              />
-            </div>
-            <div className="grid gap-2">
-              <div className="flex items-center">
-                <Label htmlFor="password">Password</Label>
-              </div>
-              <Input
+                label="Email"
+                error={errors.email?.message}
+              >
+                <Input
+                  type="text"
+                  inputMode="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  {...register("email")}
+                />
+              </FormField>
+              <FormField
                 id="password"
-                type="password"
-                placeholder="*********"
-                {...register("password")}
-                required
-              />
-            </div>
-            <Button type="submit" className="w-full">
-              Login
-            </Button>
-          </form>
-        </div>
+                label="Password"
+                error={errors.password?.message}
+              >
+                <Input
+                  type="password"
+                  autoComplete="current-password"
+                  {...register("password")}
+                  required
+                />
+              </FormField>
+              <FormError>{failure}</FormError>
+              <SubmitButton
+                className="w-full"
+                pending={isPending}
+                pendingLabel="Signing in"
+              >
+                Sign in
+              </SubmitButton>
+            </form>
+          </div>
+        </main>
       </div>
-      <div className="hidden lg:block   relative">
-        <div className="bg-blend-saturation">
-          <Image
-            src="/assets/minar-boat-dark.jpeg"
-            alt="Image"
-            width={1288}
-            height={720}
-            className="h-full w-full lg:p-12 max-h-[100dvh] md:object-cover lg:object-contain"
-          />
-        </div>
+      <div className="relative hidden bg-muted lg:block">
+        <Image
+          src="/assets/minar-boat-dark.jpeg"
+          alt=""
+          fill
+          sizes="55vw"
+          priority
+          className="object-cover"
+        />
       </div>
     </div>
   );

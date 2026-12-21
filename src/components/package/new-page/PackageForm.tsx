@@ -142,6 +142,12 @@ export default function PackageFormN({
     if (date) setFormDateValue(date);
   }, [date, setFormDateValue]);
 
+  const utils = trpc.useUtils();
+  const { mutate: releaseHold } = trpc.user.releaseCheckoutHold.useMutation({
+    // The calendar's seat counts include this hold until it is released.
+    onSettled: () => utils.user.getSchedulesByPackageIdAndDate.invalidate(),
+  });
+
   const { mutate: CreateRazorPayIntent, isPending } =
     trpc.user.createRazorPayIntent.useMutation({
       onMutate() {
@@ -162,6 +168,7 @@ export default function PackageFormN({
           onPaid(bookingId) {
             router.push(`/success?b_id=${encodeURIComponent(bookingId)}`);
           },
+          releaseHold,
           onDismiss() {
             toast("Payment cancelled — your seats aren't booked yet.", {
               icon: "⚠️",

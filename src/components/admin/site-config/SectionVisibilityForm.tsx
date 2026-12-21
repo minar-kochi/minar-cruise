@@ -1,17 +1,15 @@
 "use client";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import { Loader2 } from "lucide-react";
+  AdminSection,
+  EmptyState,
+  ErrorState,
+  SaveBar,
+  SectionSkeleton,
+  ToggleList,
+  ToggleRow,
+} from "@/components/admin/ui";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 
@@ -19,7 +17,7 @@ type Section = { key: string; label: string; isVisible: boolean };
 
 export default function SectionVisibilityForm() {
   const utils = trpc.useUtils();
-  const { data, isLoading } =
+  const { data, isLoading, error, refetch, isRefetching } =
     trpc.admin.siteConfig.getSectionVisibility.useQuery();
 
   const [sections, setSections] = useState<Section[]>([]);
@@ -28,27 +26,42 @@ export default function SectionVisibilityForm() {
     if (data) setSections(data);
   }, [data]);
 
-  const { mutate: save, isPending } =
-    trpc.admin.siteConfig.updateSectionVisibility.useMutation({
-      onError(error) {
-        toast.error(error.message, { duration: 6000 });
-      },
-      async onSuccess() {
-        toast.success("Visibility updated — pages revalidated");
-        await utils.admin.siteConfig.getSectionVisibility.invalidate();
-      },
-    });
+  const {
+    mutate: save,
+    isPending,
+    error: saveError,
+  } = trpc.admin.siteConfig.updateSectionVisibility.useMutation({
+    onError(error) {
+      toast.error(error.message, { duration: 6000 });
+    },
+    async onSuccess() {
+      toast.success("Visibility saved. Pages refreshed.");
+      await utils.admin.siteConfig.getSectionVisibility.invalidate();
+    },
+  });
 
   if (isLoading) {
+    return <SectionSkeleton sections={2} rows={4} />;
+  }
+
+  if (error && !data) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="size-6 animate-spin" />
+      <div className="rounded-lg border bg-card">
+        <ErrorState
+          title="Couldn't load section visibility"
+          description={error.message}
+          onRetry={() => refetch()}
+          retrying={isRefetching}
+        />
       </div>
     );
   }
 
   const navSections = sections.filter((s) => s.key.startsWith("nav."));
   const pageSections = sections.filter((s) => s.key.startsWith("page."));
+  const dirty = sections.some(
+    (s) => data?.find((d) => d.key === s.key)?.isVisible !== s.isVisible,
+  );
 
   function toggle(key: string, isVisible: boolean) {
     setSections((current) =>
@@ -56,59 +69,55 @@ export default function SectionVisibilityForm() {
     );
   }
 
-  function renderGroup(group: Section[]) {
+  function renderGroup(group: Section[], what: string) {
+    if (!group.length) {
+      return (
+        <EmptyState
+          className="py-6"
+          title={`No ${what} to show or hide`}
+        />
+      );
+    }
     return (
-      <div className="space-y-3">
+      <ToggleList>
         {group.map((section) => (
-          <div
+          <ToggleRow
             key={section.key}
-            className="flex items-center gap-3 rounded-lg border p-3"
-          >
-            <Checkbox
-              id={section.key}
-              checked={section.isVisible}
-              onCheckedChange={(checked) =>
-                toggle(section.key, checked === true)
-              }
-            />
-            <Label htmlFor={section.key} className="font-normal">
-              {section.label.replace(/^(Navigation|Page) — /, "")}
-            </Label>
-          </div>
+            id={section.key}
+            label={section.label.replace(/^(Navigation|Page) — /, "")}
+            checked={section.isVisible}
+            onCheckedChange={(checked) => toggle(section.key, checked)}
+          />
         ))}
-      </div>
+      </ToggleList>
     );
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Navigation links</CardTitle>
-          <CardDescription>
-            Unticking removes the link from the header and mobile menu. The page
-            itself stays reachable unless you also hide it below.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>{renderGroup(navSections)}</CardContent>
-      </Card>
+    <div className="space-y-4">
+      {/* Side by side from lg: two short lists of one-line toggles. */}
+      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+        <AdminSection
+          title="Navigation links"
+          description="Unticking removes the link from the header and mobile menu. The page stays reachable unless you hide it too."
+        >
+          {renderGroup(navSections, "navigation links")}
+        </AdminSection>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Pages</CardTitle>
-          <CardDescription>
-            Unticking makes the page return 404, so a hidden page cannot be
-            reached by typing its URL or following an old link.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>{renderGroup(pageSections)}</CardContent>
-      </Card>
+        <AdminSection
+          title="Pages"
+          description="Unticking makes the page return 404, even from an old link."
+        >
+          {renderGroup(pageSections, "pages")}
+        </AdminSection>
+      </div>
 
-      <Button
-        type="button"
-        className="w-full"
-        disabled={isPending}
-        onClick={() =>
+      <SaveBar
+        pending={isPending}
+        dirty={dirty}
+        error={saveError?.message}
+        label="Save visibility"
+        onSave={() =>
           save({
             sections: sections.map(({ key, isVisible }) => ({
               key,
@@ -116,16 +125,7 @@ export default function SectionVisibilityForm() {
             })),
           })
         }
-      >
-        {isPending ? (
-          <>
-            <Loader2 className="mr-2 size-4 animate-spin" />
-            Saving
-          </>
-        ) : (
-          "Save visibility"
-        )}
-      </Button>
+      />
     </div>
   );
 }

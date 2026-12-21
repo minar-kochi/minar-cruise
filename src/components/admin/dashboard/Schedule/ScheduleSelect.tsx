@@ -20,8 +20,20 @@ import type { TSailingProps } from "./ScheduleSelector";
  * belonged to. A schedule has no slot to narrow by any more, so every package is
  * offerable at every time; which times are sensible for a package is what
  * `startMinutesIst` prefills, not what the option list restricts.
+ *
+ * Extra props (id, aria-*, className) land on the trigger, so this can be the
+ * single control inside a `FormField`.
  */
-export default function ScheduleSelect({ scheduleId }: TSailingProps) {
+export default function ScheduleSelect({
+  scheduleId,
+  className,
+  ...triggerProps
+}: TSailingProps & {
+  id?: string;
+  className?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
+}) {
   const packages = useAppSelector(AllPackages);
   const saved = useAppSelector((state) =>
     state.schedule.currentDateSchedule.find((row) => row.id === scheduleId),
@@ -50,32 +62,36 @@ export default function ScheduleSelect({ scheduleId }: TSailingProps) {
         dispatch(setUpdatableScheduleDate({ packageId: value, scheduleId }));
       }}
     >
-      <SelectTrigger value={"false"} className="w-full">
-        <SelectValue placeholder={"Select a Package"} />
+      <SelectTrigger
+        {...triggerProps}
+        className={cn(
+          // 44px below sm, level with the time inputs beside it.
+          "h-11 w-full sm:h-10",
+          defaultSelect.packageId == null && "text-muted-foreground",
+          className,
+        )}
+      >
+        <SelectValue placeholder="Choose a package" />
       </SelectTrigger>
       <SelectContent sticky="always">
-        <SelectItem value={"false"} key={`select-item-empty`}>
-          <div className="flex items-center gap-1">Select a Package</div>
+        <SelectItem value={"false"} key={`select-item-empty`} disabled>
+          Choose a package
         </SelectItem>
         {options.map((item) => {
-          let title = getPackageTitleWithTimeIfNotExists(
+          const title = getPackageTitleWithTimeIfNotExists(
             item.title,
             item.duration,
             item.packageCategory,
           );
+          const isSaved = saved?.packageId === item.id;
           return (
             <SelectItem value={item.id} key={`select-item-${item.id}`}>
-              <div className="flex items-center gap-2">
-                {title}
-                <div
-                  className={cn(
-                    "w-1 h-1 bg-green-500 animate-pulse rounded-full hidden",
-                    {
-                      block: saved?.packageId === item.id,
-                    },
-                  )}
-                />
-              </div>
+              {title}
+              {isSaved ? (
+                <span className="ml-2 text-xs text-muted-foreground">
+                  (saved)
+                </span>
+              ) : null}
             </SelectItem>
           );
         })}

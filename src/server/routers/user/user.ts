@@ -29,6 +29,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { bookingLink } from "./bookingLink";
 import { reserveBookingAndCreateOrder } from "./reserveBookingAndCreateOrder";
+import { releaseCheckoutHold } from "./releaseCheckoutHold";
 import { getUserBookingDetails, totalBookedSeats } from "@/db/data/dto/booking";
 import { seatConsumingBookingWhere } from "@/lib/helpers/seatConsumption";
 import { cuidRegex } from "@/lib/helpers/regex";
@@ -453,6 +454,29 @@ export const user = router({
         });
       }
     }),
+
+  /**
+   * Called when the customer closes the Razorpay modal without paying, so the
+   * seats go back on sale now instead of when the hold lapses. Serves the
+   * public forms and booking links alike: both reserve through
+   * `reserveBookingAndCreateOrder`. See `releaseCheckoutHold` for why it asks
+   * Razorpay first and why it needs both ids.
+   *
+   * No reCAPTCHA: it can only ever shorten a hold the caller already owns, and
+   * a failure is harmless — the hold lapses on its own.
+   */
+  releaseCheckoutHold: publicProcedure
+    .input(
+      BookingCuidValidator.extend({
+        orderId: z.string().regex(/^order_[A-Za-z0-9]{1,40}$/),
+      }),
+    )
+    .mutation(async ({ input }) =>
+      releaseCheckoutHold({
+        bookingId: input.bookingId,
+        orderId: input.orderId,
+      }),
+    ),
 
   sendExclusiveBookingMessage: publicProcedure
     .input(exclusivePackageValidator)

@@ -1,16 +1,15 @@
-import HeaderTitleDescription from "@/components/admin/elements/headerTitleDescription";
 import SiteConfigForm from "@/components/admin/site-config/SiteConfigForm";
+import { AdminPage } from "@/components/admin/ui";
 
 export default function SiteSettingsPage() {
   return (
-    <main>
-      <HeaderTitleDescription
-        title="Site settings"
-        description="The site name, the default title and description search engines show, the social share image, and the numbers customers call to book."
-      />
-      <div className="p-6">
-        <SiteConfigForm />
-      </div>
-    </main>
+    <AdminPage
+      title="Site settings"
+      description="Site name, search and share defaults, and the numbers customers call."
+      // Branding beside contact details from lg.
+      width="default"
+    >
+      <SiteConfigForm />
+    </AdminPage>
   );
 }

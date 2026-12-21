@@ -1,22 +1,27 @@
 import ChooseImg from "@/components/admin/blog/ChooseImg";
-import HeaderTitleDescription from "@/components/admin/elements/headerTitleDescription";
+import { AdminPage, AdminSection } from "@/components/admin/ui";
 import UploadBlogImage from "@/components/uploadImageDialog";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Image gallery" };
 
 export default function ImageUpload() {
   return (
-    <div className="">
-      <HeaderTitleDescription
-        title="Upload Gallery"
-        description="Upload the image to your Storage and use Around package Images multiple times."
-      />
-      <div className="flex  justify-center my-4 mb-12">
-        <div className="max-w-sm w-full">
+    <AdminPage
+      title="Image gallery"
+      description="Upload an image once, then pick it for any package or blog post. Each image can copy its URL and alt text."
+      width="full"
+      actions={
+        <div className="w-full sm:w-auto">
           <UploadBlogImage />
         </div>
-      </div>
-      <div className="group image-upload p-4">
-        <ChooseImg showLink={true} />
-      </div>
-    </div>
+      }
+    >
+      <AdminSection>
+        <div className="group image-upload">
+          <ChooseImg showLink={true} />
+        </div>
+      </AdminSection>
+    </AdminPage>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { InputLabel } from "@/components/cnWrapper/InputLabel";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import {
@@ -10,25 +11,15 @@ import {
 } from "@/lib/validators/offlineBookingValidator";
 import { trpc } from "@/app/_trpc/client";
 import toast from "react-hot-toast";
-import { Loader2 } from "lucide-react";
 import { TGetBookedDetails } from "@/db/data/dto/booking";
 import { useRouter } from "next/navigation";
 import { isProd, sleep } from "@/lib/utils";
-import { revalidatePath } from "next/cache";
 import PrefillButton from "./PrefillButton";
+import { AdminSection, FormField, SaveBar } from "@/components/admin/ui";
 
 /**
- * accept a type prop which will be notified as update / add ENUM
- *
- * if the type is update then show update button
- * abstract the button to be a independed.
- *
- * if the type is UPDATE then show the update button
- * and do update button logic.
- *
- * if the type is ADD then show the add button
- * and do add button logic.
- * @returns
+ * One form for both a new offline booking (ADD) and editing one (UPDATE).
+ * The type picks the mutation; the fields are the same.
  */
 
 type TOfflineBookingForm = {
@@ -46,52 +37,58 @@ export default function OfflineBookingForm({
 }: TOfflineBookingForm) {
   const { invalidate: InvalidateBookingSchedule } =
     trpc.useUtils().admin.booking;
-  const { mutate: createOfflineBooking, isPending: isLoading } =
-    trpc.admin.booking.createNewOfflineBooking.useMutation({
-      onMutate() {
-        toast.loading(`Adding booking data`);
-      },
-      async onSuccess() {
-        toast.dismiss();
-        reset();
-        toast.success("Successfully added booking data");
-        await InvalidateBookingSchedule(undefined, {
-          type: "all",
-        });
-        /**@todo remove this and add infinity table in booking page. */
-        await sleep(1000);
-        router.prefetch(`/admin/booking/view/${scheduleId}`);
-        router.push(`/admin/booking/view/${scheduleId}`);
-      },
-      onError(error) {
-        toast.dismiss();
-        toast.error(error.message);
-      },
-    });
+  const {
+    mutate: createOfflineBooking,
+    isPending: isLoading,
+    error: createError,
+  } = trpc.admin.booking.createNewOfflineBooking.useMutation({
+    onMutate() {
+      toast.loading(`Adding booking`);
+    },
+    async onSuccess() {
+      toast.dismiss();
+      reset();
+      toast.success("Booking added.");
+      await InvalidateBookingSchedule(undefined, {
+        type: "all",
+      });
+      /**@todo remove this and add infinity table in booking page. */
+      await sleep(1000);
+      router.prefetch(`/admin/booking/view/${scheduleId}`);
+      router.push(`/admin/booking/view/${scheduleId}`);
+    },
+    onError(error) {
+      toast.dismiss();
+      toast.error(error.message);
+    },
+  });
   const router = useRouter();
-  const { mutate: mutateUpdatedBooking, isPending: isUpdatingLoading } =
-    trpc.admin.booking.updateOfflineBooking.useMutation({
-      onMutate() {
-        toast.loading(`Adding booking data`);
-      },
-      async onSuccess(data) {
-        await InvalidateBookingSchedule(undefined, {
-          type: "all",
-        });
-        toast.dismiss();
-        toast.success("Successfully added booking data");
-        await InvalidateBookingSchedule(undefined, {
-          type: "all",
-        });
+  const {
+    mutate: mutateUpdatedBooking,
+    isPending: isUpdatingLoading,
+    error: updateError,
+  } = trpc.admin.booking.updateOfflineBooking.useMutation({
+    onMutate() {
+      toast.loading(`Saving booking`);
+    },
+    async onSuccess(data) {
+      await InvalidateBookingSchedule(undefined, {
+        type: "all",
+      });
+      toast.dismiss();
+      toast.success("Booking updated.");
+      await InvalidateBookingSchedule(undefined, {
+        type: "all",
+      });
 
-        router.prefetch(`/admin/booking/view/${scheduleId}`);
-        router.push(`/admin/booking/view/${scheduleId}`);
-      },
-      onError(error) {
-        toast.dismiss();
-        toast.error(error.message);
-      },
-    });
+      router.prefetch(`/admin/booking/view/${scheduleId}`);
+      router.push(`/admin/booking/view/${scheduleId}`);
+    },
+    onError(error) {
+      toast.dismiss();
+      toast.error(error.message);
+    },
+  });
 
   const onSubmit = (data: TOfflineBookingFormSchema) => {
     if (type === "ADD") {
@@ -99,11 +96,13 @@ export default function OfflineBookingForm({
       return;
     }
     if (!prefillData?.id) {
-      toast.error("Please refresh the page, or go to correct booking id page.");
+      toast.error(
+        "Refresh the page, or open the booking again from its sailing.",
+      );
       return;
     }
     if (!isDirty) {
-      toast.error("Please Change any values to be updated.");
+      toast.error("Nothing has changed yet.");
       return;
     }
     mutateUpdatedBooking({
@@ -127,7 +126,7 @@ export default function OfflineBookingForm({
       childCount: prefillData?.numOfChildren,
       description: prefillData?.description,
       // `payment` is null until the booking is paid for, so these land on
-      // undefined — the same blank fields the ADD case already renders.
+      // undefined: the same blank fields the ADD case already renders.
       discount: prefillData?.payment?.discount,
       advanceAmount: prefillData?.payment?.advancePaid,
       babyCount: prefillData?.numOfBaby,
@@ -139,246 +138,150 @@ export default function OfflineBookingForm({
     },
   });
 
+  // Ties an error message to its field for the FormField below.
+  const err = (key: keyof TOfflineBookingFormSchema) =>
+    errors[key]?.message ? `${errors[key]?.message}` : undefined;
+  // The server's refusal stays on screen next to the button, not only in a toast.
+  const serverError =
+    type === "ADD" ? createError?.message : updateError?.message;
+
+  const count = (
+    key: "adultCount" | "childCount" | "babyCount",
+    label: string,
+    help?: string,
+  ) => (
+    <FormField id={key} label={label} help={help} error={err(key)}>
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        {...register(key, { valueAsNumber: true })}
+      />
+    </FormField>
+  );
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="p-6">
-      <h1 className="text-5xl font-extrabold">
-        {type === "ADD" ? "Add Booking" : "Update Booking"}
-      </h1>
-      <div className="flex justify-between items-center">
-        <p className="">Offline Booking Form</p>
-        {type === "ADD" && !isProd ? (
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+      {type === "ADD" && !isProd ? (
+        <div className="flex justify-end">
           <PrefillButton setValue={setValue} />
-        ) : null}
-      </div>
-      <div className="w-full border-b border-gray-200 my-5"></div>
-      <div className="grid grid-cols-3 max-md:flex max-md:flex-col gap-3 ">
-        <div className="col-span-2 flex flex-col justify-between ">
-          <div className="grid grid-cols-2 gap-4 ">
-            <InputLabel
-              containerClassName="space-y-2"
-              label="Name"
-              InputProps={{
-                placeholder: "Enter name",
-                className: "bg-muted placeholder:tracking-wider",
-                required: true,
-                ...register("name"),
-              }}
-              errorMessage={errors.name ? `${errors.name.message}` : null}
-            />
-            <InputLabel
-              containerClassName="space-y-2"
-              label="Phone"
-              InputProps={{
-                type: "number",
-                className: "bg-muted placeholder:tracking-wider",
-                placeholder: "Enter Phone number",
-                ...register("phone"),
-              }}
-              errorMessage={errors.phone ? `${errors.phone.message}` : null}
-            />
-          </div>
-          <InputLabel
-            containerClassName="space-y-2"
-            label="Email"
-            InputProps={{
-              type: "email",
-              className: "bg-muted placeholder:tracking-wider",
-              placeholder: "example@gmail.com",
-              ...register("email"),
-            }}
-            errorMessage={
-              errors.email?.message ? `${errors.email.message}` : null
-            }
-          />
+        </div>
+      ) : null}
 
-          <div className="grid grid-cols-3 gap-3 max-md:flex max-md:flex-col ">
-            <div className="col-span-1">
-              <div className="flex flex-col items-start ">
-                <div className="mt-4 w-full">
-                  <InputLabel
-                    containerClassName="space-y-2"
-                    label="Adult Count"
-                    InputProps={{
-                      type: "number",
-                      className: "bg-muted placeholder:tracking-wider",
-                      placeholder: "Enter Adult count",
-                      min: 0,
-                      ...register("adultCount", { valueAsNumber: true }),
-                    }}
-                    errorMessage={
-                      errors.adultCount?.message
-                        ? `${errors.adultCount.message}`
-                        : null
-                    }
-                  />
-                </div>
-                <div className="mt-4 w-full">
-                  <InputLabel
-                    containerClassName="space-y-2"
-                    label="Child Count"
-                    InputProps={{
-                      min: 0,
-                      type: "number",
-                      className: "bg-muted placeholder:tracking-wider",
-                      placeholder: "Enter a Child Count",
-                      ...register("childCount", { valueAsNumber: true }),
-                    }}
-                    errorMessage={
-                      errors.childCount?.message
-                        ? `${errors.childCount.message}`
-                        : null
-                    }
-                  />
-                </div>
-                <div className="mt-4 w-full">
-                  <InputLabel
-                    containerClassName="space-y-2"
-                    label="Baby Count"
-                    InputProps={{
-                      min: 0,
-                      type: "number",
-                      className: "bg-muted placeholder:tracking-wider",
-                      placeholder: "Enter a baby Count",
-                      ...register("babyCount", { valueAsNumber: true }),
-                    }}
-                    errorMessage={
-                      errors.babyCount?.message
-                        ? `${errors.babyCount.message}`
-                        : null
-                    }
-                  />
-                </div>
-              </div>
+      {/* Two columns from lg (who is coming | what they paid), so a wide
+          screen holds the whole booking without scrolling. One column, in
+          the same order, below that. */}
+      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+        <AdminSection title="Guest and party">
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField id="name" label="Name" error={err("name")}>
+                <Input autoComplete="off" required {...register("name")} />
+              </FormField>
+              <FormField id="phone" label="Phone" optional error={err("phone")}>
+                <Input type="tel" inputMode="tel" {...register("phone")} />
+              </FormField>
             </div>
-            <div className="col-span-2">
-              <div className="flex flex-col items-start ">
-                <div className="mt-4 w-full">
-                  <InputLabel
-                    containerClassName="space-y-2"
-                    label="Discount"
-                    InputProps={{
-                      min: 0,
-                      type: "number",
-                      defaultValue: 0,
-                      className: "bg-muted placeholder:tracking-wider",
-                      placeholder: "Enter a Discount in rupee",
-                      ...register("discount", { valueAsNumber: true }),
-                    }}
-                    errorMessage={
-                      errors.discount?.message
-                        ? `${errors.discount.message}`
-                        : null
-                    }
-                  />
-                </div>
-                <div className="mt-4 w-full">
-                  <InputLabel
-                    containerClassName="space-y-2"
-                    label="Payment mode"
-                    InputProps={{
-                      type: "text",
-                      className: "bg-muted placeholder:tracking-wider",
-                      placeholder: "eg: GPAY, CASH, PAYTM",
-                      ...register("paymentMode"),
-                    }}
-                    errorMessage={
-                      errors.paymentMode?.message
-                        ? `${errors.paymentMode.message}`
-                        : null
-                    }
-                  />
-                </div>
-                <div className=" w-full flex justify-between gap-3">
-                  <div className="mt-4 w-full">
-                    <InputLabel
-                      labelClassName="overflow-clip"
-                      containerClassName="space-y-2"
-                      label="Advance amount"
-                      InputProps={{
-                        min: 0,
-                        type: "number",
-                        className: "bg-muted placeholder:tracking-wider",
-                        placeholder: "Enter received amount in rupee",
-                        ...register("advanceAmount", { valueAsNumber: true }),
-                      }}
-                      errorMessage={
-                        errors.advanceAmount?.message
-                          ? `${errors.advanceAmount.message}`
-                          : null
-                      }
-                    />
-                  </div>
-                  <div className="mt-4 w-full">
-                    <InputLabel
-                      containerClassName="space-y-2 "
-                      label="Total fare"
-                      InputProps={{
-                        min: 0,
-                        type: "number",
-                        placeholder: "Enter total fare",
-                        className: "bg-muted placeholder:tracking-wider",
-                        ...register("billAmount", { valueAsNumber: true }),
-                      }}
-                      errorMessage={
-                        errors.billAmount?.message
-                          ? `${errors.billAmount.message}`
-                          : null
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
+            <FormField
+              id="email"
+              label="Email"
+              optional
+              help="The confirmation email goes here."
+              error={err("email")}
+            >
+              <Input type="email" {...register("email")} />
+            </FormField>
+            {/* Three short counts: side by side even on a phone, one glance. */}
+            <div className="grid grid-cols-3 gap-3 sm:gap-4">
+              {count("adultCount", "Adults")}
+              {count("childCount", "Children")}
+              {count("babyCount", "Infants", "Under 5, no seat.")}
             </div>
           </div>
-        </div>
-        <div className="col-span-1 ">
-          <InputLabel
-            containerClassName="my-0"
-            label="Description"
-            errorMessage={
-              errors.description?.message
-                ? `${errors.description.message}`
-                : null
-            }
-            InputBox="textarea"
-            TextAreaProps={{
-              placeholder: "Enter a description, eg: Via Aslu",
-              ...register("description"),
-            }}
-            TextAreaClassName="mt-3 bg-neutral-900 min-h-[440px] bg-muted placeholder:tracking-wider"
-          />
-        </div>
+        </AdminSection>
+
+        <AdminSection title="Payment">
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                id="billAmount"
+                label="Total fare"
+                prefix="₹"
+                error={err("billAmount")}
+              >
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  {...register("billAmount", { valueAsNumber: true })}
+                />
+              </FormField>
+              <FormField
+                id="advanceAmount"
+                label="Advance received"
+                prefix="₹"
+                error={err("advanceAmount")}
+              >
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  {...register("advanceAmount", { valueAsNumber: true })}
+                />
+              </FormField>
+              <FormField
+                id="discount"
+                label="Discount"
+                prefix="₹"
+                error={err("discount")}
+              >
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  defaultValue={0}
+                  {...register("discount", { valueAsNumber: true })}
+                />
+              </FormField>
+              <FormField
+                id="paymentMode"
+                label="Paid via"
+                help="GPAY, CASH, PAYTM..."
+                error={err("paymentMode")}
+              >
+                <Input {...register("paymentMode")} />
+              </FormField>
+            </div>
+            <FormField
+              id="description"
+              label="Note"
+              help="Who arranged it (e.g. Via Aslu), or anything the crew should know."
+              error={err("description")}
+            >
+              <Textarea rows={2} {...register("description")} />
+            </FormField>
+          </div>
+        </AdminSection>
       </div>
 
-      <div className="flex justify-between mt-3">
-        {type === "ADD" ? (
-          <div className="flex justify-between w-full gap-4">
-            <Button
-              className="bg-red-700 hover:bg-red-800 dark:text-white font-semibold"
-              onClick={() => reset()}
-            >
-              Reset
+      {/* type="button" on Clear: inside the <form>, a Button with no type
+          submits it, so "Clear form" used to fire a submit and paint every
+          field red with validation errors. */}
+      <SaveBar
+        pending={type === "ADD" ? isLoading : isUpdatingLoading}
+        disabled={type === "ADD" ? isSubmitting : !isDirty}
+        dirty={type === "UPDATE" && isDirty ? true : undefined}
+        error={serverError}
+        label={type === "ADD" ? "Add booking" : "Save changes"}
+        pendingLabel={type === "ADD" ? "Adding" : "Saving"}
+        secondary={
+          type === "ADD" ? (
+            <Button type="button" variant="ghost" onClick={() => reset()}>
+              Clear form
             </Button>
-            <Button
-              type="submit"
-              className=" bg-green-700 text-white hover:bg-green-800 w-full max-w-[520px]"
-              disabled={isSubmitting}
-            >
-              {isLoading ? <Loader2 /> : "Add"}
-            </Button>
-          </div>
-        ) : (
-          <div className="w-full flex justify-end">
-            <Button
-              type="submit"
-              className="bg-green-700 text-white hover:bg-green-800 w-full max-w-[520px]"
-              disabled={!isDirty}
-            >
-              {isUpdatingLoading ? <Loader2 /> : "Update"}
-            </Button>
-          </div>
-        )}
-      </div>
+          ) : null
+        }
+      />
     </form>
   );
 }

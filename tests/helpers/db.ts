@@ -17,6 +17,7 @@ import { db } from "@/db";
  */
 const TABLES = [
   "Events",
+  "CallListEntry",
   "BookingLink",
   "Booking",
   "Payments",

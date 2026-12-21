@@ -1,7 +1,14 @@
-import BlogTable from "@/components/blog/blog-table";
+import BlogListTable from "@/components/admin/blog/BlogListTable";
+import { AdminPage } from "@/components/admin/ui";
+import { Button } from "@/components/ui/button";
 import { BLOG_INITIAL_QUERY_LIMIT } from "@/constants/config";
 import { getBlogsListDTO } from "@/db/data/dto/blog";
 import { TBlogsInfinityQueryPropsValidation } from "@/lib/validators/blogs";
+import { Plus } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+
+export const metadata: Metadata = { title: "Blog" };
 
 export default async function page() {
   const data = await getBlogsListDTO({ limit: BLOG_INITIAL_QUERY_LIMIT });
@@ -19,8 +26,20 @@ export default async function page() {
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <BlogTable initialData={initialData} />
-    </div>
+    <AdminPage
+      title="Blog"
+      description="Posts on the public blog. Drafts stay hidden until published."
+      width="full"
+      actions={
+        <Button asChild>
+          <Link href="/admin/blog/create">
+            <Plus className="mr-1.5 size-4" aria-hidden />
+            New post
+          </Link>
+        </Button>
+      }
+    >
+      <BlogListTable initialData={initialData} />
+    </AdminPage>
   );
 }

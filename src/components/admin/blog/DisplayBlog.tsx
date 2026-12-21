@@ -23,7 +23,7 @@ export default function DisplayBlog({
         overlapTitle={title ?? "Your title is shown here"}
         author={`By~${author}`}
       />
-      <div className="flex items-center justify-center flex-col text-center mt-12">
+      <div className="mt-12 flex flex-col items-center justify-center px-4 text-center">
         <div className="">
           {selectedImg ? (
             <Image
@@ -31,6 +31,8 @@ export default function DisplayBlog({
               alt="selected image"
               width={380}
               height={380}
+              // Never wider than a phone's preview sheet.
+              className="h-auto w-full max-w-[380px]"
             />
           ) : (
             ""
@@ -38,7 +40,7 @@ export default function DisplayBlog({
         </div>
       </div>
 
-      <div className="max-w-3xl mx-auto text-left  prose mt-12 ">
+      <div className="prose mx-auto mt-12 max-w-3xl px-4 pb-12 text-left">
         <Markdown
           className="break-words"
           remarkPlugins={[remarkGfm, remarkToc]}

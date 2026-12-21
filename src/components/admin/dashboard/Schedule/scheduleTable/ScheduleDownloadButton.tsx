@@ -2,31 +2,20 @@
 import {
   addDaysToKey,
   calendarDateToDayKey,
+  dayKeyToCalendarDate,
   formatDayKey,
   istToday,
   type IstDayKey,
 } from "@/lib/datetime";
 
+import { ActionBar, AdminDialog } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 import React from "react";
-import { trpc } from "@/app/_trpc/client";
 import { Calendar } from "@/components/ui/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { CalendarIcon } from "lucide-react";
-import { Label } from "@/components/ui/label";
+import type { DateRange } from "react-day-picker";
+import { Download } from "lucide-react";
 import DownloadScheduleTable from "@/components/excel/DownloadScheduleButton";
 
 interface IScheduleDownloadButton {
@@ -38,6 +27,28 @@ export type TDateRange = {
   from: IstDayKey;
   to: IstDayKey;
 };
+
+/**
+ * Keeps the old endpoint when a click lands on one end of the range, so a
+ * single click on a new day extends the range instead of clearing it.
+ */
+function nextRange(prev: TDateRange, selected: DateRange | undefined): TDateRange {
+  const to =
+    selected?.to && prev.to === calendarDateToDayKey(selected.to)
+      ? prev.to
+      : selected?.to
+        ? calendarDateToDayKey(selected.to)
+        : prev.to;
+  const from =
+    selected?.from && prev.from === calendarDateToDayKey(selected.from)
+      ? prev.from
+      : selected?.from
+        ? calendarDateToDayKey(selected.from)
+        : prev.from;
+  return { to, from };
+}
+
+/** Download the sailings of a date range as a spreadsheet. */
 export default function ScheduleDownloadButton({
   className,
   type,
@@ -47,133 +58,53 @@ export default function ScheduleDownloadButton({
     to: addDaysToKey(istToday(), 10),
   });
 
+  // Day keys become the cells the operator sees; `new Date(key)` is UTC
+  // midnight and highlights the previous day west of UTC.
+  const selected = {
+    from: dayKeyToCalendarDate(date.from),
+    to: dayKeyToCalendarDate(date.to),
+  };
+
+  // One month on a phone: two stack into a screen and a half.
+  const twoMonths = useMediaQuery("(min-width: 640px)", { defaultValue: true });
+
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant={"outline"}>Download</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-[425px]">
-        <DialogHeader>
-          <DialogTitle className="text-xl">Download Schedule</DialogTitle>
-        </DialogHeader>
-        <div className="block sm:hidden">
-          <Calendar
-            initialFocus
-            mode="range"
-            defaultMonth={new Date(date?.from)}
-            selected={{
-              from: new Date(date.from),
-              to: new Date(date.to),
-            }}
-            // dayButtonClassName=""
-            // sizeMode="xs"
-            className="block sm:hidden max-w-lg"
-            onSelect={(selectedDate) => {
-              setDate((prev) => {
-                let to =
-                  selectedDate?.to &&
-                  prev.to === calendarDateToDayKey(selectedDate?.to)
-                    ? prev.to
-                    : selectedDate?.to
-                      ? calendarDateToDayKey(selectedDate?.to)
-                      : prev.to;
-
-                let from =
-                  selectedDate?.from &&
-                  prev.from === calendarDateToDayKey(selectedDate?.from)
-                    ? prev.from
-                    : selectedDate?.from
-                      ? calendarDateToDayKey(selectedDate?.from)
-                      : prev.from;
-
-                return {
-                  to,
-                  from,
-                };
-              });
-            }}
-            numberOfMonths={1}
-          />
-        </div>
-        <div className="py-4 hidden sm:block">
-          {/* <div className="">from:{date?.from}</div>
-          <div className="">to:{date?.to}</div> */}
-          <div className="grid grid-cols-4 items-center gap-4">
-            <Label htmlFor="name" className="">
-              Select Date
-            </Label>
-
-            <div className={cn("", className)}>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    id="date"
-                    variant={"outline"}
-                    className={cn(
-                      "justify-start text-left font-normal",
-                      !date && "text-muted-foreground",
-                    )}
-                  >
-                    <CalendarIcon className="mr-2 h-4 w-4" />
-                    {date?.from ? (
-                      date?.to ? (
-                        <>
-                          {formatDayKey(date.from, "monthDayYear")} -{" "}
-                          {formatDayKey(date.to, "monthDayYear")}
-                        </>
-                      ) : (
-                        formatDayKey(date.from, "monthDayYear")
-                      )
-                    ) : (
-                      <span>Pick a date</span>
-                    )}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="center">
-                  <Calendar
-                    initialFocus
-                    mode="range"
-                    defaultMonth={new Date(date?.from)}
-                    selected={{
-                      from: new Date(date.from),
-                      to: new Date(date.to),
-                    }}
-                    onSelect={(selectedDate) => {
-                      setDate((prev) => {
-                        let to =
-                          selectedDate?.to &&
-                          prev.to === calendarDateToDayKey(selectedDate?.to)
-                            ? prev.to
-                            : selectedDate?.to
-                              ? calendarDateToDayKey(selectedDate?.to)
-                              : prev.to;
-
-                        let from =
-                          selectedDate?.from &&
-                          prev.from ===
-                            calendarDateToDayKey(selectedDate?.from)
-                            ? prev.from
-                            : selectedDate?.from
-                              ? calendarDateToDayKey(selectedDate?.from)
-                              : prev.from;
-
-                        return {
-                          to,
-                          from,
-                        };
-                      });
-                    }}
-                    numberOfMonths={2}
-                  />
-                </PopoverContent>
-              </Popover>
-            </div>
-          </div>
-        </div>
-        <DialogFooter>
-          <DownloadScheduleTable state={date} type={type} />
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <AdminDialog
+      size="lg"
+      trigger={
+        <Button variant="outline" className={cn("gap-1.5", className)}>
+          <Download className="size-4" aria-hidden />
+          Download
+        </Button>
+      }
+      title="Download sailings"
+      description="Pick the first and last day to include."
+      footer={
+        <ActionBar
+          primary={<DownloadScheduleTable state={date} type={type} />}
+        />
+      }
+    >
+      <div className="space-y-4">
+        <Calendar
+          initialFocus
+          mode="range"
+          defaultMonth={selected.from}
+          selected={selected}
+          className="rounded-md border p-2"
+          onSelect={(selectedDate) =>
+            setDate((prev) => nextRange(prev, selectedDate))
+          }
+          numberOfMonths={twoMonths ? 2 : 1}
+        />
+        <p className="text-sm">
+          <span className="text-muted-foreground">Selected: </span>
+          <span className="font-medium tabular-nums">
+            {formatDayKey(date.from, "dateLong")} to{" "}
+            {formatDayKey(date.to, "dateLong")}
+          </span>
+        </p>
+      </div>
+    </AdminDialog>
   );
 }

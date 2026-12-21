@@ -1,23 +1,13 @@
 import { convertScheduleDataDateToDateString } from "@/lib/helpers/organizedData";
-import { RefreshCw } from "lucide-react";
 import React, { useState } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogClose,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { formatDayKey } from "@/lib/datetime";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/admin/ui";
+import { Button } from "@/components/ui/button";
 import { useAppDispatch, useAppSelector } from "@/hooks/adminStore/reducer";
 import { SelectPackageById } from "@/lib/features/Package/selector";
 import { ShouldPackageBeAvailableForPublicToSchedule } from "@/lib/validators/Package";
 import { trpc } from "@/app/_trpc/client";
 import toast from "react-hot-toast";
-import { cn } from "@/lib/utils";
 import { setSyncDatabaseUpdatesScheduleCreation } from "@/lib/features/schedule/ScheduleSlice";
 import {
   DefaultMergedSchedule,
@@ -25,6 +15,7 @@ import {
   scheduleTimeDraft,
 } from "@/lib/features/schedule/selector";
 import type { TSailingProps } from "./ScheduleSelector";
+import { SailingSummary, formatDraftTime } from "./SailingSummary";
 
 export default function ScheduleUpdateButton({
   scheduleId,
@@ -50,14 +41,14 @@ export default function ScheduleUpdateButton({
     trpc.useUtils().admin.schedule.getSchedulesInfinity;
   const dispatch = useAppDispatch();
 
-  const { mutate: updateSchedule } =
+  const { mutate: updateSchedule, isPending } =
     trpc.admin.schedule.updateSchedule.useMutation({
       async onMutate(variables) {
         // The date comes from the store rather than the input: an update names
         // the schedule by id now, and the row's date is not something an update
         // can move.
         toast.loading(
-          `Updating Schedule at ${formatDayKey(date, "dayOrdinalMonth")}`,
+          `Saving the departure on ${formatDayKey(date, "dayOrdinalMonth")}`,
           { duration: 3000 },
         );
         setIsOpen(false);
@@ -82,13 +73,11 @@ export default function ScheduleUpdateButton({
 
   async function handleScheduleUpdate() {
     if (!scheduleId) {
-      toast.error(
-        "There aren't any changes detected. sorry, Please try again.",
-      );
+      toast.error("There is nothing to save on this departure.");
       return;
     }
     if (!merged.packageId) {
-      toast.error("Please select a package to update.");
+      toast.error("Choose a package to save.");
       return;
     }
 
@@ -114,72 +103,61 @@ export default function ScheduleUpdateButton({
       overrideEndMinutes: sendOverride ? timer.endMinutes : null,
     });
   }
+
+  const packageChanged = Boolean(isScheduleChanged.packageId);
+  const timeChanged = Boolean(isScheduleChanged.isTimeChanged);
+
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(value) => {
-        setIsOpen(value);
-      }}
-    >
-      <DialogTrigger
-        disabled={!isScheduleChanged.isAnyChanged}
-        className={buttonVariants({
-          variant: "secondary",
-          className: "w-full gap-1",
-        })}
+    <>
+      <Button
+        type="button"
+        className="disabled:opacity-50"
+        onClick={() => setIsOpen(true)}
+        disabled={!isScheduleChanged.isAnyChanged || isPending}
       >
-        <RefreshCw className="h-4 w-4" />
-        <p>Update departure</p>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Change Schedule</DialogTitle>
-          <DialogDescription>
-            Please make sure that you have already changed all the bookings on{" "}
-            <span className="text-green-500">{label}</span> at{" "}
-            <span className="text-green-500">{formatDayKey(date, "date")}</span>{" "}
-            incase of you are changing packages.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="text-sm">
-          <p className="text-muted-foreground">
-            <span className="text-red-500 font-medium">Note&apos;s</span>
-          </p>
-          <div className="px-4 text-muted-foreground my-2 text-sm">
-            <ul className=" list-disc list-outside">
-              <li
-                className={cn({
-                  hidden: !isScheduleChanged.packageId,
-                })}
-              >
-                Changing Package will Change all Existing booking related to
-                this schedule.
-              </li>
-              <li
-                className={cn({
-                  hidden: !isScheduleChanged.isTimeChanged,
-                })}
-              >
-                Changing Schedule time only change the timing. it won&apos;t
-                update package. (feel free to change time.)
-              </li>
-            </ul>
-          </div>
-          <div className="flex gap-1">
-            <DialogClose>
-              <Button className="" variant={"secondary"}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button
-              onClick={() => handleScheduleUpdate()}
-              variant={"destructive"}
-            >
-              Change Booking at {formatDayKey(date, "dayMonth")}{" "}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        Save changes
+      </Button>
+      <ConfirmDialog
+        open={isOpen}
+        onOpenChange={setIsOpen}
+        tone={packageChanged ? "destructive" : "default"}
+        title={`Save changes to ${label} on ${formatDayKey(date, "dateLong")}?`}
+        description={
+          packageChanged
+            ? "Existing bookings on this departure move to the new package. Move or cancel them first if they should not."
+            : "Only the times change. Bookings stay on this departure and keep their package."
+        }
+        confirmLabel={packageChanged ? "Change package" : "Save times"}
+        onConfirm={handleScheduleUpdate}
+      >
+        <SailingSummary
+          rows={[
+            ...(packageChanged
+              ? [
+                  {
+                    label: "New package",
+                    value: PackageDetails?.title ?? "None chosen",
+                  },
+                ]
+              : []),
+            ...(timeChanged
+              ? [
+                  {
+                    label: "Departs",
+                    value: formatDraftTime(timer.startMinutes),
+                  },
+                  {
+                    label: "Returns",
+                    value: formatDraftTime(
+                      timer.endMinutes,
+                      timer.startMinutes,
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </ConfirmDialog>
+    </>
   );
 }

@@ -1,6 +1,8 @@
 import { AdminProcedure, router } from "@/server/trpc";
 import { booking } from "./booking";
 import { bookingLink } from "./bookingLink";
+import { leads } from "./leads";
+import { people } from "./people";
 import { schedule } from "./schedule";
 import { blog } from "./blog";
 import { packages } from "./packages";
@@ -17,6 +19,8 @@ export const admin = router({
    */
   booking,
   bookingLink,
+  leads,
+  people,
   blog,
   schedule,
   packages,

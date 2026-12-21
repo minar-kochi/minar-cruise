@@ -1,6 +1,5 @@
 import { Modal } from "@/app/(admin)/admin/booking/@modal/(.)change/[bookingId]/modal";
 import DisplayBlog from "@/components/admin/blog/DisplayBlog";
-import { Dialog, DialogClose, DialogTrigger } from "@/components/ui/dialog";
 import { getBlogDetailsFromSlug } from "@/db/data/dto/blog";
 
 export default async function page({
@@ -11,15 +10,20 @@ export default async function page({
   const data = await getBlogDetailsFromSlug({ blogSlug: params.blogSlug });
   if (!data) return;
   return (
-    <Modal className="max-h-[600px] scroll-hidden scrollbar-w-4 scrollbar-track-orange-lighter bg-white max-w-[900px] overflow-scroll overflow-x-hidden ">
-      <DialogClose>
+    <Modal
+      title="Post preview"
+      description="As it appears on the public blog."
+      size="xl"
+    >
+      {/* The public blog's own white page, framed like the full preview route. */}
+      <div className="overflow-hidden rounded-lg border bg-white">
         <DisplayBlog
           author={data.author}
           title={data.title}
           selectedImg={data?.image?.url}
           content={data.content}
-        />{" "}
-      </DialogClose>
+        />
+      </div>
     </Modal>
   );
 }

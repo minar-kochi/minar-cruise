@@ -1,5 +1,9 @@
 import CruiseTicket from "@/components/admin/dashboard/ticket/cruise-ticket";
 import { TGetUserBookingDetails } from "@/db/data/dto/booking";
+import { AdminPage } from "@/components/admin/ui";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Ticket preview" };
 
 /**
  * A fixed sample booking for previewing the printed ticket layout.
@@ -55,14 +59,16 @@ const sampleTicketData: TGetUserBookingDetails = {
 };
 export default function page() {
   return (
-    <div className="h-full">
-      <h1 className="text-4xl font-bold text-center w-full py-10">
-        Booking ticket section
-      </h1>
-      <div className="">
-        {/* <DocumentHandler /> */}
+    <AdminPage
+      title="Ticket preview"
+      description="The printed ticket layout, filled with a fixed sample booking. Not a real booking."
+      width="default"
+    >
+      {/* The ticket is a customer document with its own styling; it is shown
+          as-is, not restyled to the admin. */}
+      <div className="overflow-x-auto">
         <CruiseTicket data={sampleTicketData} />
       </div>
-    </div>
+    </AdminPage>
   );
 }

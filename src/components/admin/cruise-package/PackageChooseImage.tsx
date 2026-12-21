@@ -1,62 +1,86 @@
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+"use client";
 
-import React, { useState } from "react";
+import {
+  ActionBar,
+  AdminDialog,
+  ChoiceGroup,
+  FormError,
+  SubmitButton,
+} from "@/components/admin/ui";
+import { Button, type ButtonProps } from "@/components/ui/button";
+import { useState } from "react";
 import ChooseImg from "../blog/ChooseImg";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { $Enums } from "@prisma/client";
 import { trpc } from "@/app/_trpc/client";
 import toast from "react-hot-toast";
-import { DialogDescription } from "@radix-ui/react-dialog";
-import { Loader2 } from "lucide-react";
+import { ImagePlus } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import { cn } from "@/lib/utils";
+import { IMAGE_USE_META, type ImageUse } from "./packageLabels";
+
 type SelectPackageImage = {
   id: string;
   imageUse: $Enums.IMAGE_USE;
 };
 const defaultState: SelectPackageImage = { id: "", imageUse: "COMMON" };
+
+const USE_OPTIONS = (Object.keys(IMAGE_USE_META) as ImageUse[]).map(
+  (value) => ({
+    value,
+    label: IMAGE_USE_META[value].label,
+    description: IMAGE_USE_META[value].description,
+  }),
+);
+
+/**
+ * "Add image" for a package, in two steps inside one dialog: pick a file from
+ * the media library, then say what it is for. After adding, the dialog goes
+ * back to step one so several images can be added in a row.
+ */
 export default function PackageChooseImage({
   packageId,
+  triggerVariant = "outline",
+  suggestedUse = "COMMON",
 }: {
   packageId: string;
+  triggerVariant?: ButtonProps["variant"];
+  /**
+   * Pre-selected in step two: the role the package is still missing
+   * (Featured first), so finishing a new package is pick, then Add.
+   */
+  suggestedUse?: ImageUse;
 }) {
-  const [selectImage, setSelectedImage] = useState<{
-    id: string;
-    imageUse: $Enums.IMAGE_USE;
-  }>(defaultState);
+  const [selectImage, setSelectedImage] =
+    useState<SelectPackageImage>(defaultState);
+  // Only for the preview in step two; never sent.
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [showNext, setNext] = useState(false);
   const { invalidate } = trpc.useUtils().admin.packages.getPackageImage;
-  const { mutate: MutatePackageImage, isPending } =
-    trpc.admin.packages.setPackageImage.useMutation({
-      async onSuccess(data, variables, context) {
-        toast.success("Package Image has been sucessfully loaded");
-        await invalidate({ id: packageId });
-        setNext(false);
-        setSelectedImage(defaultState);
-      },
-      async onError(error, variables, context) {
-        toast.error(error.message);
-      },
-    });
+  const {
+    mutate: MutatePackageImage,
+    isPending,
+    error: addError,
+    reset: resetMutation,
+  } = trpc.admin.packages.setPackageImage.useMutation({
+    async onSuccess() {
+      toast.success("Image added to the package.");
+      await invalidate({ id: packageId });
+      setNext(false);
+      setSelectedImage(defaultState);
+    },
+    async onError(error) {
+      toast.error(error.message);
+    },
+  });
+
   const handleMutate = () => {
     if (!selectImage.id) {
-      toast.error("Please select a package image");
+      toast.error("Choose an image first.");
       return;
     }
     if (!selectImage.imageUse) {
-      toast.error("Please select a package image use case");
+      toast.error("Choose what the image is for.");
       return;
     }
     MutatePackageImage({
@@ -67,95 +91,124 @@ export default function PackageChooseImage({
       },
     });
   };
+
+  function goBack() {
+    resetMutation();
+    setNext(false);
+  }
+
   return (
-    <div className="xscroll">
-      <Dialog>
-        <DialogTrigger className={buttonVariants()}>
-          Add Image Package
-        </DialogTrigger>
-        <DialogContent className=" overflow-y-scroll xscroll max-h-[calc(100dvh-14rem)] max-w-fit w-full">
-          <DialogHeader>
-            <DialogTitle>Select Image for Package to use</DialogTitle>
-            <DialogDescription>
-              There should only be one Featured Image
-            </DialogDescription>
-            <div
-              className={cn({
-                hidden: showNext,
-              })}
+    // AdminDialog: a centred dialog from md, a bottom sheet on phones.
+    <AdminDialog
+      size="lg"
+      onOpenChange={(open) => {
+        // Every opening starts at step one with nothing picked.
+        if (!open && !isPending) {
+          setNext(false);
+          setSelectedImage(defaultState);
+          setPreviewUrl(null);
+          resetMutation();
+        }
+      }}
+      trigger={
+        <Button type="button" variant={triggerVariant} size="sm">
+          <ImagePlus className="mr-1.5 size-4" aria-hidden />
+          Add image
+        </Button>
+      }
+      title={showNext ? "What is this image for?" : "Add an image"}
+      description={
+        showNext ? (
+          "Keep one Featured and one Thumbnail image per package. Everything else is Common."
+        ) : (
+          <>
+            Pick one from the media library. To use a new photo, upload it in
+            the{" "}
+            <Link
+              href="/admin/image-uploader"
+              className="font-medium text-brand underline-offset-4 hover:underline"
             >
-              <div className="group cruise-package p-4">
-                <ChooseImg
-                  onSelectImage={(id, url) => {
-                    setSelectedImage({
-                      id,
-                      imageUse: "COMMON",
-                    });
-                    setNext(true);
-                  }}
-                />
-              </div>
-            </div>
-            <div
-              className={cn({
-                hidden: !showNext,
-              })}
-            >
-              <Select
-                onValueChange={(value) => {
-                  setSelectedImage((prev) => {
-                    return {
-                      ...prev,
-                      imageUse: value as $Enums.IMAGE_USE,
-                    };
-                  });
-                }}
-                defaultValue={"COMMON"}
+              Image gallery
+            </Link>{" "}
+            first.
+          </>
+        )
+      }
+      // The two steps own their scrolling, so Back returns to the same place.
+      bodyClassName="flex flex-col overflow-hidden px-0 pb-0 md:px-0"
+      footer={
+        showNext ? (
+          <ActionBar
+            secondary={
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={goBack}
+                disabled={isPending}
               >
-                <SelectTrigger value={"false"} className="w-full">
-                  <SelectValue placeholder={"Select a Package"} />
-                </SelectTrigger>
-                <SelectContent sticky="always">
-                  <SelectItem value={"COMMON"} key={`select-dbImage-empty`}>
-                    <div className="flex items-center gap-1">Common</div>
-                  </SelectItem>
-                  <SelectItem
-                    value={"PROD_FEATURED"}
-                    key={`select-dbImage-empty`}
-                  >
-                    <div className="flex items-center gap-1">Featured</div>
-                  </SelectItem>
-                  <SelectItem
-                    value={"PROD_THUMBNAIL"}
-                    key={`select-dbImage-empty`}
-                  >
-                    <div className="flex items-center gap-1">Thumbnail</div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <div className="flex mt-2 items-center justify-center gap-2">
-                <Button
-                  className="basis-1/3"
-                  variant={"secondary"}
-                  onClick={() => setNext(false)}
-                >
-                  Back
-                </Button>
-                <Button className="basis-3/4" onClick={() => handleMutate()}>
-                  {isPending ? (
-                    <div className="flex items-center justify-center gap-2">
-                      <Loader2 className="animate-spin w-4 h-4" />
-                      <p> Loading</p>
-                    </div>
-                  ) : (
-                    "Submit"
-                  )}
-                </Button>
-              </div>
-            </div>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>
-    </div>
+                Back
+              </Button>
+            }
+            primary={
+              <SubmitButton
+                type="button"
+                pending={isPending}
+                pendingLabel="Adding"
+                onClick={() => handleMutate()}
+              >
+                Add image
+              </SubmitButton>
+            }
+          />
+        ) : undefined
+      }
+    >
+      {/* Both steps stay mounted so Back returns to the same scroll position. */}
+      <div
+        className={cn(
+          "min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4 md:px-5",
+          !showNext && "hidden",
+        )}
+      >
+        {previewUrl ? (
+          <div className="relative aspect-[4/3] w-40 overflow-hidden rounded-md border bg-muted">
+            <Image
+              src={previewUrl}
+              alt="The image you picked"
+              fill
+              sizes="160px"
+              className="object-cover"
+            />
+          </div>
+        ) : null}
+        <ChoiceGroup<ImageUse>
+          name="packageImageUse"
+          legend="Use"
+          value={selectImage.imageUse}
+          onChange={(value) =>
+            setSelectedImage((prev) => ({ ...prev, imageUse: value }))
+          }
+          options={USE_OPTIONS}
+        />
+        <FormError>{addError?.message}</FormError>
+      </div>
+      <div
+        className={cn(
+          "group cruise-package min-h-0 flex-1 overflow-y-auto px-4 pb-4 md:px-5",
+          showNext && "hidden",
+        )}
+      >
+        <ChooseImg
+          onSelectImage={(id, url) => {
+            setSelectedImage({
+              id,
+              imageUse: suggestedUse,
+            });
+            setPreviewUrl(url);
+            setNext(true);
+          }}
+        />
+      </div>
+    </AdminDialog>
   );
 }

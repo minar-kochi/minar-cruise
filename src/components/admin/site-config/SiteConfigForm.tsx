@@ -1,24 +1,22 @@
 "use client";
 
 import { trpc } from "@/app/_trpc/client";
-import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  AdminSection,
+  ErrorState,
+  FormField,
+  SaveBar,
+  SectionSkeleton,
+} from "@/components/admin/ui";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import {
   SiteConfigValidator,
   TSiteConfigValidator,
 } from "@/lib/validators/SiteConfigValidator";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FieldError, FieldErrors, useForm } from "react-hook-form";
 import toast from "react-hot-toast";
@@ -35,10 +33,12 @@ function TagListEditor({
   placeholder,
   values,
   onChange,
+  error,
 }: {
   id: string;
   label: string;
   hint?: string;
+  error?: string;
   placeholder: string;
   values: string[];
   onChange: (next: string[]) => void;
@@ -57,10 +57,18 @@ function TagListEditor({
 
   return (
     <div>
-      <Label htmlFor={id}>{label}</Label>
-      <div className="mt-1.5 flex gap-2">
+      <FormField
+        id={id}
+        label={label}
+        help={hint}
+        error={error}
+        suffix={
+          <Button type="button" variant="outline" onClick={commit}>
+            Add
+          </Button>
+        }
+      >
         <Input
-          id={id}
           value={draft}
           placeholder={placeholder}
           onChange={(e) => setDraft(e.target.value)}
@@ -72,37 +80,46 @@ function TagListEditor({
             }
           }}
         />
-        <Button type="button" variant="outline" onClick={commit}>
-          Add
-        </Button>
-      </div>
-      {hint ? (
-        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
-      ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
-        {values.map((value, index) => (
-          <span
-            key={`${value}-${index}`}
-            className="inline-flex items-center gap-1 rounded-full bg-muted px-3 py-1 text-sm"
-          >
-            {value}
-            <button
-              type="button"
-              aria-label={`Remove ${value}`}
-              onClick={() => onChange(values.filter((_, i) => i !== index))}
+      </FormField>
+      {values.length ? (
+        <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label={label}>
+          {values.map((value, index) => (
+            <li
+              key={`${value}-${index}`}
+              className="inline-flex h-9 items-center gap-1 rounded-md border bg-muted pl-2.5 pr-1 text-sm sm:h-7"
             >
-              <X className="size-3.5" />
-            </button>
-          </span>
-        ))}
-      </div>
+              {value}
+              <button
+                type="button"
+                aria-label={`Remove ${value}`}
+                onClick={() => onChange(values.filter((_, i) => i !== index))}
+                className="grid size-7 place-items-center rounded-sm sm:size-5 text-muted-foreground transition-colors duration-150 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-[0.8125rem] text-muted-foreground">None yet.</p>
+      )}
     </div>
   );
 }
 
+/** An array field's error: its own message, or its first item's. */
+function listError(
+  e: { message?: string } | ({ message?: string } | undefined)[] | undefined,
+): string | undefined {
+  if (!e) return undefined;
+  if (Array.isArray(e)) return e.find((item) => item?.message)?.message;
+  return e.message;
+}
+
 export default function SiteConfigForm() {
   const utils = trpc.useUtils();
-  const { data, isLoading } = trpc.admin.siteConfig.getSiteConfig.useQuery();
+  const { data, isLoading, error, refetch, isRefetching } =
+    trpc.admin.siteConfig.getSiteConfig.useQuery();
 
   const {
     register,
@@ -110,7 +127,7 @@ export default function SiteConfigForm() {
     reset,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<TSiteConfigValidator>({
     resolver: zodResolver(SiteConfigValidator),
     defaultValues: {
@@ -137,21 +154,35 @@ export default function SiteConfigForm() {
     });
   }, [data, reset]);
 
-  const { mutate: updateSiteConfig, isPending } =
-    trpc.admin.siteConfig.updateSiteConfig.useMutation({
-      onError(error) {
-        toast.error(error.message, { duration: 6000 });
-      },
-      async onSuccess() {
-        toast.success("Site settings updated — pages revalidated");
-        await utils.admin.siteConfig.getSiteConfig.invalidate();
-      },
-    });
+  const {
+    mutate: updateSiteConfig,
+    isPending,
+    error: saveError,
+  } = trpc.admin.siteConfig.updateSiteConfig.useMutation({
+    onError(error) {
+      toast.error(error.message, { duration: 6000 });
+    },
+    async onSuccess() {
+      toast.success("Site settings saved. Pages refreshed.");
+      await utils.admin.siteConfig.getSiteConfig.invalidate();
+    },
+  });
 
   if (isLoading) {
+    return <SectionSkeleton sections={2} rows={4} />;
+  }
+
+  // Never show the form over empty defaults: saving them would wipe the site's
+  // real name, title and numbers.
+  if (error && !data) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="size-6 animate-spin" />
+      <div className="rounded-lg border bg-card">
+        <ErrorState
+          title="Couldn't load the site settings"
+          description={error.message}
+          onRetry={() => refetch()}
+          retrying={isRefetching}
+        />
       </div>
     );
   }
@@ -161,149 +192,122 @@ export default function SiteConfigForm() {
 
   return (
     <form
-      className="mx-auto max-w-2xl space-y-6"
+      className="space-y-4"
       onSubmit={handleSubmit(
         (values) => updateSiteConfig(values),
         (formErrors: FieldErrors<TSiteConfigValidator>) => {
           const first = Object.values(formErrors).find(
             (e): e is FieldError => typeof e?.message === "string",
           )?.message;
-          toast.error(first ?? "Please check the highlighted fields.", {
+          toast.error(first ?? "Check the highlighted fields.", {
             duration: 5000,
           });
         },
       )}
     >
-      <Card>
-        <CardHeader>
-          <CardTitle>Branding &amp; SEO</CardTitle>
-          <CardDescription>
-            Defaults for the browser tab title, search results and social share
-            cards. Individual pages can still override them.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div>
-            <Label htmlFor="siteName">Site name</Label>
-            <Input id="siteName" className="mt-1.5" {...register("siteName")} />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.siteName,
-              })}
-            >
-              {errors.siteName?.message}
-            </p>
+      {/* Branding beside the (short) contact details from lg, so a wide
+          screen is not one long column with nothing next to it. */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+      <AdminSection
+        title="Branding & SEO"
+        description="Defaults for the browser tab, search results and share cards. A page can override them."
+      >
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
+          <FormField
+            id="siteName"
+            label="Site name"
+            error={errors.siteName?.message}
+          >
+            <Input {...register("siteName")} />
+          </FormField>
+
+          <FormField
+            id="ogImage"
+            label="Social share image"
+            help={
+              <>
+                A path in /public (e.g. <code>/thumbnail.jpg</code>) or a full
+                URL.
+              </>
+            }
+            error={errors.ogImage?.message}
+          >
+            <Input {...register("ogImage")} />
+          </FormField>
           </div>
 
-          <div>
-            <Label htmlFor="metaTitle">Default page title</Label>
-            <Input
-              id="metaTitle"
-              className="mt-1.5"
-              {...register("metaTitle")}
-            />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.metaTitle,
-              })}
-            >
-              {errors.metaTitle?.message}
-            </p>
-          </div>
+          <FormField
+            id="metaTitle"
+            label="Default page title"
+            help="Shown in the browser tab and as the headline in search results."
+            error={errors.metaTitle?.message}
+          >
+            <Input {...register("metaTitle")} />
+          </FormField>
 
-          <div>
-            <Label htmlFor="metaDescription">Default description</Label>
-            <Textarea
-              id="metaDescription"
-              rows={4}
-              className="mt-1.5"
-              {...register("metaDescription")}
-            />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.metaDescription,
-              })}
-            >
-              {errors.metaDescription?.message}
-            </p>
-          </div>
-
-          <div>
-            <Label htmlFor="ogImage">Social share image</Label>
-            <Input id="ogImage" className="mt-1.5" {...register("ogImage")} />
-            <p className="mt-1 text-xs text-muted-foreground">
-              A path in /public (e.g. <code>/thumbnail.jpg</code>) or a full URL.
-            </p>
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.ogImage,
-              })}
-            >
-              {errors.ogImage?.message}
-            </p>
-          </div>
+          <FormField
+            id="metaDescription"
+            label="Default description"
+            help="The snippet under the title in search results."
+            error={errors.metaDescription?.message}
+          >
+            <Textarea rows={3} {...register("metaDescription")} />
+          </FormField>
 
           <TagListEditor
             id="keywords"
             label="SEO keywords"
             placeholder="sunset cruise, Kochi tourism"
-            hint="Press Enter or Add. Commas split multiple at once."
+            hint="Press Enter or Add. Commas split several at once."
             values={keywords}
+            error={listError(errors.keywords)}
             onChange={(next) =>
               setValue("keywords", next, { shouldDirty: true })
             }
           />
-        </CardContent>
-      </Card>
+        </div>
+      </AdminSection>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Contact details</CardTitle>
-          <CardDescription>
-            Shown on the contact page and wherever customers are asked to call.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
+      <AdminSection
+        title="Contact details"
+        description="On the contact page and wherever customers are asked to call."
+      >
+        <div className="space-y-4">
           <TagListEditor
             id="bookingNumbers"
             label="Booking phone numbers"
             placeholder="+91 80890 21666"
             values={bookingNumbers}
+            error={listError(errors.bookingNumbers)}
             onChange={(next) =>
               setValue("bookingNumbers", next, { shouldDirty: true })
             }
           />
 
-          <div>
-            <Label htmlFor="contactEmail">Contact email</Label>
+          <FormField
+            id="contactEmail"
+            label="Contact email"
+            optional
+            error={errors.contactEmail?.message}
+          >
             <Input
-              id="contactEmail"
-              className="mt-1.5"
+              inputMode="email"
               {...register("contactEmail", {
                 setValueAs: (v) => (v === "" ? null : v),
               })}
             />
-            <p
-              className={cn("mt-1 min-h-4 text-sm text-red-500", {
-                hidden: !errors.contactEmail,
-              })}
-            >
-              {errors.contactEmail?.message}
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+          </FormField>
+        </div>
+      </AdminSection>
+      </div>
 
-      <Button type="submit" disabled={isPending} className="w-full">
-        {isPending ? (
-          <>
-            <Loader2 className="mr-2 size-4 animate-spin" />
-            Saving
-          </>
-        ) : (
-          "Save site settings"
-        )}
-      </Button>
+      <SaveBar
+        pending={isPending}
+        dirty={isDirty}
+        error={saveError?.message}
+        label="Save site settings"
+      />
     </form>
   );
 }

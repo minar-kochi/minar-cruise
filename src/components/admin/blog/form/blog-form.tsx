@@ -6,34 +6,18 @@ import {
 } from "@/lib/validators/BlogFormValidators";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { MDXEditorMethods } from "@mdxeditor/editor";
-import { Loader2, Trash } from "lucide-react";
+import { Eye, ImageIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import remarkGfm from "remark-gfm";
-import remarkToc from "remark-toc";
 import { trpc } from "@/app/_trpc/client";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 import ChooseImg from "@/components/admin/blog/ChooseImg";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import Image from "next/image";
-import { getBlogPostById } from "@/db/data/dto/blog";
-import { DialogClose } from "@radix-ui/react-dialog";
-import FacilitiesImageCard from "@/components/facilities/FacilitiesImageCard";
 import DisplayBlog from "@/components/admin/blog/DisplayBlog";
 import { ForwardRefEditor } from "@/components/admin/blog/ForwardRefEditor";
-import Markdown from "react-markdown";
-import Bounded from "@/components/elements/Bounded";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -41,9 +25,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import { Blog } from "@prisma/client";
+import {
+  AdminDialog,
+  AdminSection,
+  FieldError,
+  FormField,
+  SaveBar,
+} from "@/components/admin/ui";
+
+const TRACKED = [
+  "title",
+  "blogSlug",
+  "author",
+  "shortDes",
+  "content",
+  "imageId",
+  "blogStatus",
+] as const;
 
 interface IBlogFormProps {
   type: "CREATE" | "UPDATE";
@@ -54,36 +55,39 @@ export default function BlogForm({ type, prefill }: IBlogFormProps) {
   const router = useRouter();
   const EditorRef = useRef<MDXEditorMethods | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string>("");
+  const [imagePickerOpen, setImagePickerOpen] = useState(false);
 
-  const { mutate: updateBlog } = trpc.admin.blog.updateBlog.useMutation({
-    onMutate() {
-      toast.loading("Updating Blog Post");
-    },
-    onError(error) {
-      toast.dismiss();
-      toast.error(error.message);
-    },
-    onSuccess() {
-      toast.dismiss();
-      toast.success("Blog Added updated!");
-      router.push("/admin/blog/view");
-      reset();
-    },
-  });
-  const { mutate: addBlog } = trpc.admin.blog.addBlog.useMutation({
-    onMutate() {
-      toast.loading("Adding Blog Post");
-    },
-    onError(error) {
-      toast.dismiss();
-      toast.error(error.message);
-    },
-    onSuccess() {
-      toast.dismiss();
-      toast.success("Blog Added Successfully!");
-      reset();
-    },
-  });
+  const { mutate: updateBlog, isPending: isUpdating } =
+    trpc.admin.blog.updateBlog.useMutation({
+      onMutate() {
+        toast.loading("Saving post");
+      },
+      onError(error) {
+        toast.dismiss();
+        toast.error(error.message);
+      },
+      onSuccess() {
+        toast.dismiss();
+        toast.success("Post saved.");
+        router.push("/admin/blog/view");
+        reset();
+      },
+    });
+  const { mutate: addBlog, isPending: isAdding } =
+    trpc.admin.blog.addBlog.useMutation({
+      onMutate() {
+        toast.loading("Creating post");
+      },
+      onError(error) {
+        toast.dismiss();
+        toast.error(error.message);
+      },
+      onSuccess() {
+        toast.dismiss();
+        toast.success("Post created.");
+        reset();
+      },
+    });
 
   const { fetch } = trpc.useUtils().admin.blog.checkSlug;
 
@@ -112,7 +116,7 @@ export default function BlogForm({ type, prefill }: IBlogFormProps) {
     // UPDATE BLOG
     if (type === "UPDATE") {
       if (!prefill) {
-        toast.error("Failed to update, Please try again");
+        toast.error("Couldn't save. Reload the page and try again.");
         return;
       }
       updateBlog({ ...data, id: prefill.id });
@@ -125,7 +129,7 @@ export default function BlogForm({ type, prefill }: IBlogFormProps) {
     const slugExists = await fetch(data.blogSlug);
 
     if (slugExists) {
-      toast.error("This slug is already taken. Please choose another one.");
+      toast.error("That slug is taken. Choose another.");
       return;
     }
 
@@ -134,167 +138,204 @@ export default function BlogForm({ type, prefill }: IBlogFormProps) {
   };
 
   watch();
+  // Display only: compares what is on screen with what the form opened with,
+  // so the SaveBar can say "Unsaved changes" like the package editor does.
+  // (setValue here does not mark fields dirty, so formState.isDirty can't.)
+  const initial = useRef(getValues());
+  const current = getValues();
+  const changed = TRACKED.some(
+    (key) => (current[key] ?? "") !== (initial.current[key] ?? ""),
+  );
   const title = getValues("title");
   const author = getValues("author");
   const content = getValues("content");
+  const imageId = getValues("imageId");
+  const pending = isSubmitting || isAdding || isUpdating;
 
   return (
-    <div className="">
-      <Dialog>
-        <DialogTrigger className="sticky top-[90%] left-full mr-10   z-30 bg-green-700 px-4 py-2 rounded-3xl hover:bg-green-600">
-          See blog
-        </DialogTrigger>
-        <DialogContent className="max-h-[600px] scroll-hidden scrollbar-w-4 scrollbar-track-orange-lighter bg-white max-w-[900px] overflow-scroll overflow-x-hidden ">
-          <DialogClose>
-            <DisplayBlog
-              author={author}
-              title={title}
-              selectedImg={selectedImageId}
-              content={content}
+    <form onSubmit={handleSubmit(onSubmitBlog)} className="space-y-4">
+      <AdminSection title="Post details">
+        {/* Short fields in pairs from md; the long ones span both columns.
+            It used to be one 672px column with the rest of the row empty. */}
+        <div className="grid gap-4 md:grid-cols-2 md:items-start">
+          <FormField
+            id="title"
+            label="Title"
+            className="md:col-span-2"
+            error={errors.title?.message}
+          >
+            <Input {...register("title")} />
+          </FormField>
+
+          <FormField
+            id="blogSlug"
+            label="Slug"
+            help="Lowercase letters, numbers and hyphens, e.g. sunset-cruise-guide. Must be unique."
+            error={errors.blogSlug?.message}
+          >
+            <Input
+              autoCapitalize="none"
+              spellCheck={false}
+              {...register("blogSlug", {})}
             />
-          </DialogClose>
-        </DialogContent>
-      </Dialog>
-      <form onSubmit={handleSubmit(onSubmitBlog)}>
-        <div className="flex my-12 flex-col  gap-2 flex-wrap  items-center justify-center  "></div>
-        <div className="flex gap-2 mx-auto flex-col  max-w-2xl flex-wrap items-center justify-center p-1.5">
-          <div className="w-full flex gap-2">
-            <Label className="w-full indent-1">
-              Author Name
-              <Input className="mt-1.5" {...register("author")} />
-              <p className="min-h-4 indent-1 text-red-500 my-1.5">
-                {errors.author ? errors.author.message : ""}
-              </p>
-            </Label>
-          </div>
-          <div className="w-full flex gap-2">
-            <Label className="w-full indent-1">
-              Title
-              <Input className="mt-1.5" {...register("title")} />
-              <p className="min-h-4 indent-1 text-red-500 my-1.5">
-                {errors.title ? errors.title.message : ""}
-              </p>
-              <p
-                className={cn("text-sm text-muted-foreground my-1.5", {
-                  "text-red-500": errors?.title?.message,
-                })}
-              ></p>
-            </Label>
-          </div>
-          <div className="w-full flex gap-2">
-            <Label className="w-full indent-1  ">
-              Slug
-              <Input className="mt-1.5" {...register("blogSlug", {})} />
-              <p
-                className={cn("text-sm text-muted-foreground my-1.5", {
-                  "text-red-500": errors?.blogSlug?.message,
-                })}
+          </FormField>
+
+          <FormField id="author" label="Author" error={errors.author?.message}>
+            <Input {...register("author")} />
+          </FormField>
+
+          <FormField
+            id="shortDes"
+            label="Short description"
+            className="md:col-span-2"
+            help="Shown on the blog list and in search results. End it with a full stop."
+            error={errors.shortDes?.message}
+          >
+            <Textarea
+              className="resize-none"
+              rows={3}
+              {...register("shortDes")}
+            />
+          </FormField>
+
+          <Select
+            defaultValue={prefill?.blogStatus}
+            onValueChange={(value: "DRAFT" | "PUBLISHED") => {
+              setValue("blogStatus", value);
+            }}
+          >
+            <FormField
+              id="blogStatus"
+              label="Status"
+              help="Only published posts appear on the public blog."
+              error={
+                errors.blogStatus
+                  ? "Choose Published or Draft. Only published posts appear on the site."
+                  : undefined
+              }
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Choose" />
+              </SelectTrigger>
+            </FormField>
+            <SelectContent>
+              <SelectItem value="DRAFT">Draft</SelectItem>
+              <SelectItem value="PUBLISHED">Published</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <div>
+            <p className="text-sm font-medium leading-none">Cover image</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+              {selectedImageId ? (
+                <Image
+                  src={selectedImageId}
+                  alt="Selected cover image"
+                  width={96}
+                  height={64}
+                  className="h-16 w-24 rounded-md border object-cover"
+                />
+              ) : imageId ? (
+                <span className="text-sm text-muted-foreground">
+                  Current image kept
+                </span>
+              ) : null}
+              <AdminDialog
+                open={imagePickerOpen}
+                onOpenChange={setImagePickerOpen}
+                size="xl"
+                title="Choose a cover image"
+                description="Pick one from the gallery. Upload new images under Image gallery."
+                trigger={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-invalid={errors.imageId ? true : undefined}
+                  >
+                    <ImageIcon className="mr-1.5 size-4" aria-hidden />
+                    {imageId ? "Change image" : "Choose image"}
+                  </Button>
+                }
               >
-                Example: your-example-title-that-is-unique
-              </p>
-              <p className="h-4 indent-1 text-red-500 my-1.5 ">
-                {errors.blogSlug ? errors.blogSlug.message : ""}
-              </p>
-            </Label>
-          </div>
-          <div className="w-full flex gap-2">
-            <Label className="w-full indent-1">
-              Short Description
-              <Textarea
-                className="mt-1.5 resize-none"
-                // minRows={3}
-                // maxRows={10}
-                {...register("shortDes")}
-              />
-              <p className="min-h-4 indent-1 text-red-500 my-1">
-                {errors.shortDes ? errors.shortDes.message : ""}
-              </p>
-              <p
-                className={cn("text-sm text-muted-foreground my-1.5", {
-                  "text-red-500": errors?.shortDes?.message,
-                })}
-              >
-                Note: Add period in the end.
-              </p>
-            </Label>
-          </div>
-          <div className="w-full ">
-            <Dialog>
-              <DialogTrigger className="border-2  rounded-md p-2">
-                Choose Image
-              </DialogTrigger>
-              <DialogContent className="max-h-[600px] max-w-[1000px] overflow-scroll overflow-x-hidden ">
-                <DialogClose>
-                  <Suspense fallback={<p>Loading Images..</p>}>
-                    <ChooseImg
-                      onSelectImage={(imageId: string, url: string) => {
-                        setValue("imageId", imageId);
-                        setSelectedImageId(url);
-                      }}
-                    />
-                  </Suspense>
-                </DialogClose>
-              </DialogContent>
-            </Dialog>
+                <Suspense
+                  fallback={<Skeleton className="h-64 w-full rounded-md" />}
+                >
+                  <ChooseImg
+                    onSelectImage={(imageId: string, url: string) => {
+                      setValue("imageId", imageId);
+                      setSelectedImageId(url);
+                      // Picking closes the picker; "Load more" no longer does.
+                      setImagePickerOpen(false);
+                    }}
+                  />
+                </Suspense>
+              </AdminDialog>
+            </div>
+            <FieldError>{errors.imageId?.message}</FieldError>
           </div>
         </div>
-        <Bounded className="  rounded-xl mb-4 p-1.5 overflow-hidden ">
-          <Suspense fallback={<p>Loading editor</p>}>
-            <ForwardRefEditor
-              ref={EditorRef}
-              contentEditableClassName=""
-              onChange={(e) => {
-                setValue("content", e);
-              }}
-              autoFocus={{
-                defaultSelection: "rootEnd",
-              }}
-              placeholder={<p>Write your Beautiful content here</p>}
-              markdown={content ?? ""}
-              className=""
-            />
-            <div className="">
-              <p className="min-h-4 font-medium text-center indent-1 text-red-500 my-1">
-                {errors.content ? errors.content.message : ""}
-              </p>
-            </div>
-          </Suspense>
-        </Bounded>
-        <Bounded className="justify-center items-center flex gap-2 flex-col mb-12">
-          <div className="flex flex-col justify-center items-center gap-2 mb-12">
-            <Select
-              onValueChange={(value: "DRAFT" | "PUBLISHED") => {
-                setValue("blogStatus", value);
-              }}
-            >
-              <SelectTrigger className="w-[180px] flex items-center justify-between ">
-                <SelectValue placeholder="Save or Publish" />
-              </SelectTrigger>
-              <SelectContent className="flex">
-                <SelectItem value="PUBLISHED">Publish</SelectItem>
-                <SelectItem value="DRAFT">Save</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="min-h-4 font-medium text-center indent-1 text-red-500 my-1">
-              {errors.blogStatus
-                ? "Please Select One of the following above."
-                : ""}
-            </p>
-          </div>
+      </AdminSection>
 
-          <p className="text-center text-muted-foreground">
-            Confirm this Content before submitting and validate your content is
-            fully displayed
-          </p>
-          <Button
-            className="max-w-xs w-full"
-            type="submit"
-            disabled={isSubmitting}
+      <AdminSection
+        title="Content"
+        description="Markdown. Headings, lists, links and tables render as they will on the site."
+      >
+        <Suspense fallback={<Skeleton className="h-80 w-full rounded-md" />}>
+          {/* Toolbar scrolls sideways on phones and sticks under the admin
+              header while writing (see InitializedMDXEditor). */}
+          <ForwardRefEditor
+            ref={EditorRef}
+            contentEditableClassName=""
+            onChange={(e) => {
+              setValue("content", e);
+            }}
+            placeholder={<p>Start writing the post</p>}
+            markdown={content ?? ""}
+            className=""
+          />
+        </Suspense>
+        <FieldError>{errors.content?.message}</FieldError>
+      </AdminSection>
+
+      {/* Same bar as the package editor: saved / unsaved on the left, one
+          compact row of Preview + save on the right, even on a phone. The
+          Draft / Published choice lives with the post details above. */}
+      <SaveBar
+        pending={pending}
+        dirty={type === "CREATE" ? (changed ? true : undefined) : changed}
+        label={type === "CREATE" ? "Create post" : "Save changes"}
+        pendingLabel={type === "CREATE" ? "Creating" : "Saving"}
+        secondary={
+          <AdminDialog
+            size="xl"
+            title="Post preview"
+            description="As it will appear on the public blog. Unsaved changes included."
+            bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
+            trigger={
+              <Button
+                type="button"
+                variant="outline"
+                title="Preview post"
+                aria-label="Preview post"
+                // Icon only on phones so Preview and save share one short row.
+                className="max-sm:w-10 max-sm:px-0"
+              >
+                <Eye className="size-4 sm:mr-1.5" aria-hidden />
+                <span className="max-sm:hidden">Preview</span>
+              </Button>
+            }
           >
-            {type === "CREATE" ? "Create" : "Update"}
-          </Button>
-        </Bounded>
-      </form>
-    </div>
+            <div className="bg-white">
+              <DisplayBlog
+                author={author}
+                title={title}
+                selectedImg={selectedImageId}
+                content={content}
+              />
+            </div>
+          </AdminDialog>
+        }
+      />
+    </form>
   );
 }

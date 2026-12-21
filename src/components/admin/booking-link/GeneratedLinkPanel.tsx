@@ -1,42 +1,95 @@
 "use client";
 
+import { formatPaise } from "@/components/admin/booking/money";
+import { ActionBar, AdminSection, Notice } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
-import { Check, Copy, Download, Link2, ShieldCheck } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { TSelectableSchedule } from "@/db/data/dto/bookingLink";
+import {
+  formatDayKey,
+  formatIstDateTime,
+  formatIstRange,
+  formatIstTime,
+} from "@/lib/datetime";
+import {
+  DEFAULT_ADVANCE_PERCENT,
+  type TBookingLinkQuote,
+} from "@/lib/helpers/bookingLink/quote";
+import { cn } from "@/lib/utils";
+import {
+  Check,
+  Copy,
+  Download,
+  List,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
+import Link from "next/link";
 import Qrcode from "qrcode";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import toast from "react-hot-toast";
+import { describeGuests, firstName, relativeFromNow } from "./bookingLinkCopy";
+import { sailingDayLabel, scheduleDayKey } from "./ScheduleOption";
 import { ShareButtons } from "./ShareButtons";
 
+export type TGeneratedLink = {
+  url: string;
+  expiresAt: Date;
+  /** True when the TTL was shortened to the operational cut-off. */
+  clampedToDeparture: boolean;
+  schedule?: TSelectableSchedule;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  adults: number;
+  children: number;
+  babies: number;
+  paymentType: "ADVANCE" | "FULL";
+  /** The preview the operator read out, or null when guests were left open. */
+  quote: TBookingLinkQuote | null;
+};
+
 /**
- * Success panel shown after a link is generated: the URL, a copy button, a QR
- * to scan, and one-tap share targets.
+ * The result: the link, ready to send while the customer is still on the line.
  *
- * The QR is produced in the browser (same approach as the booking-error
- * component) — no server round-trip, no storage, and "Download QR" is a plain
- * anchor onto the data URL.
+ * Copy is the one filled button, because pasting into an open chat is the
+ * most common move; the share targets address the customer's number directly
+ * when one was given. Expiry is spelled out as a date and as "in 3 days", so
+ * the operator can say it without doing arithmetic. The QR is for a customer
+ * standing at the desk.
+ *
+ * Focus moves to the heading on arrival, so a screen reader announces the
+ * result instead of silence where the form's button used to be.
  */
 export function GeneratedLinkPanel({
   url,
-  packageTitle,
-  cruiseDate,
   expiresAt,
   clampedToDeparture,
-  prefillPhone,
-  prefillEmail,
+  schedule,
+  name,
+  phone,
+  email,
+  adults,
+  children,
+  babies,
+  paymentType,
+  quote,
   onCreateAnother,
-}: {
-  url: string;
-  packageTitle: string;
-  cruiseDate: string;
-  expiresAt: string;
-  /** True when the TTL was shortened to the operational cut-off. */
-  clampedToDeparture?: boolean;
-  prefillPhone?: string | null;
-  prefillEmail?: string | null;
-  onCreateAnother?: () => void;
+  onSameSailing,
+}: TGeneratedLink & {
+  onCreateAnother: () => void;
+  onSameSailing: () => void;
 }) {
   const [qr, setQr] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const headingRef = useRef<HTMLSpanElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+    return () => clearTimeout(copiedTimer.current);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,94 +113,265 @@ export function GeneratedLinkPanel({
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
-      toast.success("Link copied");
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 2500);
     } catch {
-      toast.error("Could not copy — please select the link and copy manually");
+      // Clipboard blocked (http, old browser): select it for a manual copy.
+      urlRef.current?.focus();
+      urlRef.current?.select();
+      toast.error("Couldn't copy. The link is selected: copy it by hand.");
     }
   }
 
-  const message = `Your ${packageTitle} booking on ${cruiseDate}. Tap to confirm your seats and pay:`;
+  const packageTitle = schedule?.Package?.title ?? "cruise";
+  const dayKey = schedule ? scheduleDayKey(schedule) : null;
+  const when = schedule && dayKey
+    ? `${formatDayKey(dayKey, "dateLongWeekday")}, departing ${formatIstTime(schedule.startsAt)}`
+    : null;
+  const greet = firstName(name);
+  const message = [
+    greet ? `Hi ${greet},` : null,
+    `here is the link to book your ${packageTitle}${when ? ` on ${when}` : ""}.`,
+    "Tap it to confirm your seats and pay:",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/^here/, "Here");
+
+  const guests = describeGuests(adults, children, babies);
 
   return (
-    <div className="rounded-lg border bg-card p-5">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary">
-          <Check className="h-5 w-5 text-primary-foreground" />
-        </span>
-        <div>
-          <h3 className="text-lg font-bold leading-tight">
-            Booking link generated
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Share it with the customer — it stops working once paid.
-          </p>
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
+      <AdminSection
+        title={
+          <span className="flex items-center gap-2.5">
+            <span
+              aria-hidden
+              className="grid size-6 shrink-0 place-items-center rounded-full bg-success-subtle text-success-text"
+            >
+              <Check className="size-3.5" />
+            </span>
+            <span
+              ref={headingRef}
+              tabIndex={-1}
+              className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Link ready. Send it to {name?.trim() || "the customer"}.
+            </span>
+          </span>
+        }
+        description="Works once. The booking is added as soon as it is paid."
+        footer={
+          <ActionBar
+            secondary={
+              <>
+                <Button asChild variant="ghost">
+                  <Link href="/admin/booking-links">
+                    <List className="mr-1.5 size-4" aria-hidden />
+                    View all links
+                  </Link>
+                </Button>
+                {schedule ? (
+                  <Button type="button" variant="outline" onClick={onSameSailing}>
+                    <RotateCcw className="mr-1.5 size-4" aria-hidden />
+                    Same sailing, new customer
+                  </Button>
+                ) : null}
+              </>
+            }
+            primary={
+              <Button type="button" variant="outline" onClick={onCreateAnother}>
+                <Plus className="mr-1.5 size-4" aria-hidden />
+                Create another
+              </Button>
+            }
+          />
+        }
+      >
+        <div className="space-y-4">
+          {/* The link and its copy button, one row even on a 375px phone. */}
+          <div>
+            <label htmlFor="generated-link-url" className="text-sm font-medium">
+              Payment link
+            </label>
+            <div className="mt-1.5 flex items-center gap-2">
+              <input
+                id="generated-link-url"
+                ref={urlRef}
+                readOnly
+                value={url}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 font-mono text-[0.8125rem] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <Button
+                type="button"
+                onClick={handleCopy}
+                className="w-[6.5rem] shrink-0"
+              >
+                <span className="relative mr-1.5 inline-grid size-4 place-items-center">
+                  <Copy
+                    aria-hidden
+                    className={cn(
+                      "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                      copied ? "scale-75 opacity-0" : "scale-100 opacity-100",
+                    )}
+                  />
+                  <Check
+                    aria-hidden
+                    className={cn(
+                      "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                      copied ? "scale-100 opacity-100" : "scale-75 opacity-0",
+                    )}
+                  />
+                </span>
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <p role="status" aria-live="polite" className="sr-only">
+              {copied ? "Link copied to the clipboard." : ""}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-sm font-medium" id="share-label">
+              Send by
+            </p>
+            <div className="mt-1.5">
+              <ShareButtons
+                labelledBy="share-label"
+                url={url}
+                message={message}
+                subject={`Your Minar Cruise booking: ${packageTitle}`}
+                phone={phone}
+                email={email}
+              />
+            </div>
+          </div>
+
+          <ExpiryNote
+            expiresAt={expiresAt}
+            clampedToDeparture={clampedToDeparture}
+          />
         </div>
-      </div>
+      </AdminSection>
 
-      <div className="mt-4 flex items-center gap-2 rounded-md border bg-background p-2">
-        <Link2 className="ml-1 h-4 w-4 shrink-0 text-muted-foreground" />
-        <input
-          readOnly
-          value={url}
-          onFocus={(e) => e.currentTarget.select()}
-          className="min-w-0 flex-1 bg-transparent text-sm outline-none"
-          aria-label="Booking link URL"
-        />
-        <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
-          {copied ? (
-            <Check className="mr-1 h-4 w-4" />
-          ) : (
-            <Copy className="mr-1 h-4 w-4" />
-          )}
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
+      <AdminSection title="What the customer gets">
+        <dl className="divide-y text-sm">
+          <Row label="Sailing">
+            {schedule ? (
+              <>
+                <span className="block font-medium">{packageTitle}</span>
+                <span className="block tabular-nums text-muted-foreground">
+                  {dayKey ? sailingDayLabel(dayKey) : null},{" "}
+                  {formatIstRange(schedule.startsAt, schedule.endsAt)}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">As chosen</span>
+            )}
+          </Row>
+          <Row label="Customer">
+            {name || phone || email ? (
+              <>
+                {name ? <span className="block font-medium">{name}</span> : null}
+                {[phone, email].filter(Boolean).length ? (
+                  <span className="block break-words text-muted-foreground">
+                    {[phone, email].filter(Boolean).join(", ")}
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <span className="text-muted-foreground">Fills in their details</span>
+            )}
+          </Row>
+          <Row label="Guests">
+            {guests || (
+              <span className="text-muted-foreground">Chooses on the link</span>
+            )}
+          </Row>
+          <Row label="Pays now">
+            {quote ? (
+              <>
+                <span className="block font-semibold tabular-nums text-brand">
+                  {formatPaise(quote.payableNowPaise)}
+                </span>
+                <span className="block tabular-nums text-muted-foreground">
+                  {quote.balancePaise > 0
+                    ? `of ${formatPaise(quote.fullTotalPaise)}, ${formatPaise(quote.balancePaise)} at boarding`
+                    : "Full amount, incl. GST"}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">
+                {paymentType === "ADVANCE"
+                  ? `${DEFAULT_ADVANCE_PERCENT}% advance of their total`
+                  : "The full amount"}
+              </span>
+            )}
+          </Row>
+        </dl>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-[auto,1fr] sm:items-start">
-        {qr ? (
-          <div className="flex flex-col items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
+        <div className="mt-3 flex items-center gap-4 border-t pt-3">
+          {qr ? (
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={qr}
-              alt={`QR code for the ${packageTitle} booking link`}
-              className="h-36 w-36 rounded-md border bg-white p-1"
+              alt="QR code of the payment link"
+              className="size-28 shrink-0 rounded-md border bg-white p-1"
             />
-            <Button asChild variant="ghost" size="sm">
-              <a href={qr} download={`booking-link-qr.png`}>
-                <Download className="mr-1 h-4 w-4" />
-                Download QR
-              </a>
-            </Button>
+          ) : (
+            <Skeleton className="size-28 shrink-0 rounded-md" />
+          )}
+          <div className="min-w-0 space-y-2">
+            <p className="text-[0.8125rem] leading-5 text-muted-foreground">
+              For a customer at the desk to scan with their phone.
+            </p>
+            {qr ? (
+              <Button asChild variant="outline" size="sm">
+                <a href={qr} download="booking-link-qr.png">
+                  <Download className="mr-1.5 size-4" aria-hidden />
+                  Download QR
+                </a>
+              </Button>
+            ) : null}
           </div>
-        ) : (
-          <div className="h-36 w-36 animate-pulse rounded-md border bg-muted" />
-        )}
-
-        <div className="space-y-3">
-          <ShareButtons
-            url={url}
-            message={message}
-            subject={`Your Minar Cruise booking — ${packageTitle}`}
-            phone={prefillPhone}
-            email={prefillEmail}
-          />
-
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Single use. Expires {expiresAt}
-            {clampedToDeparture
-              ? " — shortened to the cut-off before departure."
-              : "."}
-          </p>
-
-          {onCreateAnother ? (
-            <Button type="button" variant="secondary" onClick={onCreateAnother}>
-              Create another link
-            </Button>
-          ) : null}
         </div>
-      </div>
+      </AdminSection>
+    </div>
+  );
+}
+
+function ExpiryNote({
+  expiresAt,
+  clampedToDeparture,
+}: {
+  expiresAt: Date;
+  clampedToDeparture: boolean;
+}) {
+  const exact = formatIstDateTime(expiresAt);
+  const relative = relativeFromNow(expiresAt);
+  return (
+    <Notice
+      tone={clampedToDeparture ? "warning" : "info"}
+      title={
+        <>
+          Expires {relative}
+          <span className="font-normal tabular-nums">, {exact}.</span>
+        </>
+      }
+    >
+      {clampedToDeparture
+        ? "Sooner than you chose: that is the booking cut-off before departure. Ask them to pay before then."
+        : null}
+    </Notice>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2 first:pt-0 last:pb-0">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
     </div>
   );
 }

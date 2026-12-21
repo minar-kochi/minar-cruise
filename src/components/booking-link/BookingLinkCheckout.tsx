@@ -101,6 +101,12 @@ export function BookingLinkCheckout({
   const overCapacity =
     link.seatsLeft !== null && adults + children + babies > link.seatsLeft;
 
+  const utils = trpc.useUtils();
+  const { mutate: releaseHold } = trpc.user.releaseCheckoutHold.useMutation({
+    // `link.seatsLeft` counts this hold until it is released.
+    onSettled: () => utils.user.bookingLink.getByToken.invalidate(),
+  });
+
   const { mutate: createOrder, isPending } =
     trpc.user.bookingLink.createOrder.useMutation({
       onSuccess(res) {
@@ -125,10 +131,13 @@ export function BookingLinkCheckout({
           theme: { color: "#e11d48" },
           handler: () => onPaid(res.bookingId),
           modal: {
-            ondismiss: () =>
+            ondismiss: () => {
+              // Seats go back on sale now, not when the hold lapses.
+              releaseHold({ bookingId: res.bookingId, orderId: res.order.id });
               toast("Payment cancelled — your seats aren't booked yet.", {
                 icon: "⚠️",
-              }),
+              });
+            },
           },
         });
         rzp.open();

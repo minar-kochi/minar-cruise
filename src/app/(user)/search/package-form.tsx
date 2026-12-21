@@ -63,6 +63,8 @@ export default function QuickPackageForm({
     },
   });
 
+  const { mutate: releaseHold } = trpc.user.releaseCheckoutHold.useMutation();
+
   const { mutate: CreateRazorPayIntent, isPending } =
     trpc.user.createRazorPayIntent.useMutation({
       onMutate() {
@@ -84,6 +86,7 @@ export default function QuickPackageForm({
           onPaid(bookingId) {
             router.push(`/success?b_id=${encodeURIComponent(bookingId)}`);
           },
+          releaseHold,
           onDismiss() {
             toast("Payment cancelled — your seats aren't booked yet.", {
               icon: "⚠️",
