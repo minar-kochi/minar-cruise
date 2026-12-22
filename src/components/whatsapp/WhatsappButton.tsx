@@ -1,17 +1,16 @@
 "use client";
 
+import { whatsappNumber } from "@/constants/contact/whatsapp";
 import { FloatingWhatsApp } from "react-floating-whatsapp";
 
 export default function WhatsappButton() {
+  if (!whatsappNumber) return null;
+
   return (
     <div className="relative">
       <FloatingWhatsApp
         className="z-[60]"
-        phoneNumber={
-          // process.env.NEXT_PUBLIC_WHATSAPP_CUSTOMER_SUPPORT_NUMBER ??
-          // "+918891301555"
-          "+917034191993"
-        }
+        phoneNumber={whatsappNumber}
         accountName="Minar Cruise Cochin"
         avatar="/assets/whatsapplogo.png"
         buttonClassName="absolute mb-14"

@@ -1,4 +1,5 @@
 import { Disc2, Laugh, MicVocal, SmilePlus, WandSparkles } from "lucide-react";
+import { whatsappUrl } from "../contact/whatsapp";
 import { CONSTANTS } from "../data/assets";
 
 export const fallBackImgBlur = {
@@ -233,10 +234,14 @@ export const footer = {
       icon: "/assets/Social/instagram.svg",
       url: "https://www.instagram.com/minarcruisecochin",
     },
-    {
-      name: "Minar Whatsapp Url",
-      icon: "/assets/Social/whatsapp.svg",
-      url: `https://api.whatsapp.com/send?phone=91${process.env.NEXT_PUBLIC_WHATSAPP_CUSTOMER_SUPPORT_NUMBER}`,
-    },
+    ...(whatsappUrl
+      ? [
+          {
+            name: "Minar Whatsapp Url",
+            icon: "/assets/Social/whatsapp.svg",
+            url: whatsappUrl,
+          },
+        ]
+      : []),
   ],
 };
