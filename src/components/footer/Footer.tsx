@@ -2,7 +2,6 @@
 
 import Bounded from "@/components/elements/Bounded";
 import InfoCard from "@/components/footer/InfoCard";
-import { FloatingWhatsApp } from "react-floating-whatsapp";
 import CopyRight from "./CopyRight";
 
 const Footer = () => {
